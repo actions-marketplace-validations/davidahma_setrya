@@ -1,0 +1,39 @@
+"""Build the synthetic assessment signed by the Setrya main workflow."""
+
+import json
+import os
+from hashlib import sha256
+from pathlib import Path
+from shutil import copytree
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+def main():
+    output = Path(sys.argv[1]).resolve()
+    cli = (sys.executable, "-m", "setrya")
+    with TemporaryDirectory(prefix="setrya-operator-") as folder:
+        workspace = Path(folder) / "fixture"
+        subprocess.run([*cli, "demo", "--output", str(workspace)], check=True, timeout=90)
+        plan = workspace.parent / "plan.json"
+        plan.write_text(json.dumps({"format": "setrya.assessment-input.v1", "client": "setrya-synthetic", "repositories": [{
+            "name": "setrya-synthetic-workspace",
+            "commit": os.environ["GITHUB_SHA"],
+            "checks": [],
+            "receipts": ["fixture/broken", "fixture/guarded"],
+        }]}), encoding="utf-8")
+        subprocess.run([*cli, "assess", "build", "--plan", str(plan), "--output", str(output), "--setrya-operator"],
+                       check=True, timeout=180)
+        manifest = json.loads((output / "assessment.json").read_bytes())
+        rows = manifest["repositories"][0]["receipts"]
+        expected = {"broken": "FAIL", "guarded": "PASS"}
+        actual = {(sha256((workspace / lane / "erasure-receipt.json").read_bytes()).hexdigest(), verdict)
+                  for lane, verdict in expected.items()}
+        if len(rows) != len(expected) or {(row["receipt_sha256"], row["verdict"]) for row in rows} != actual:
+            raise RuntimeError("The replay receipts differ from the signed synthetic assessment.")
+        copytree(workspace, output.with_name(output.name + "-evidence"))
+
+
+if __name__ == "__main__":
+    main()

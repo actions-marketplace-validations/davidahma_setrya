@@ -34,6 +34,7 @@ def help_parser():
         ("route-coverage", "match changed routes and jobs to candidate evidence"),
         ("coverage-drift", "find journalled systems without inspection or scanning coverage"),
         ("assess", "sign a multi-repository deletion assessment"),
+        ("probe", "observe test deletion from application answers alone"),
         ("observe", "check known keys for completed deletion requests with read-only credentials"),
         ("verify", "authenticate a receipt and check its evidence against a trusted signer"),
     ):
@@ -125,6 +126,9 @@ def dispatch(argv):
             return command(args)
         if cmd == "conformance":
             from .vendor.cli import command
+            return command(args)
+        if cmd == "probe":
+            from .probe.cli import command
             return command(args)
         if cmd == "crypto-erasure":
             from .casework.crypto_erasure import command

@@ -305,3 +305,31 @@ class AssessmentTests(unittest.TestCase):
                     self.assertIn("The HTTP behavior SHA-256 changed.", review)
                     self.assertIn("Behavior SHA-256 " + "a" * 64, review)
                     self.assertIn("Behavior SHA-256 " + "b" * 64, review)
+
+    def test_pinned_comparison_keeps_outside_in_evidence_separate(self):
+        from setrya.probe.demo import demo as probe_demo
+
+        pin = {"format": "setrya.deployment-record.v1", "environment": "staging", "origin": "https://app.example",
+               "tls_sha256": "a" * 64, "build_id": "same-build"}
+        original = assessment._receipt
+        self.source["client"] = "northline"
+        self.source["repositories"][0]["receipts"].append("probes/guarded/receipt")
+        self.plan.write_text(json.dumps(self.source))
+        probe_demo(self.root / "probes")
+
+        def deployment(*args, **kwargs):
+            row = original(*args, **kwargs)
+            if row["profile"] != "outside-in":
+                row["details"]["deployment"] = {"record": pin, "behavior_sha256": "b" * 64,
+                                                "deployment_sha256": "c" * 64, "status": "verified"}
+            return row
+
+        previous, candidate = self.root / "previous", self.root / "candidate"
+        with patch.object(assessment, "_receipt", side_effect=deployment):
+            assessment.build(self.plan, previous, key=self.key)
+            assessment.build(self.plan, candidate, key=self.key)
+        self.assertIn("SEND BACK FOR REVIEW", self._compare(previous, candidate, expected_deployment=pin))
+        self.source["repositories"][0]["receipts"].pop(0)
+        self.plan.write_text(json.dumps(self.source))
+        with self.assertRaisesRegex(InvalidReport, "No receipt with deployment evidence"):
+            assessment.build(self.plan, self.root / "probe-only", key=self.key, expected_deployment=pin)

@@ -62,6 +62,13 @@ class ExternalItem:
     follow_up: str | None = None
     subject_ref: str | None = None
 
+    @classmethod
+    def provider_retention(cls, provider, setting, *, owner, key="retention", follow_up=None, subject_ref=None):
+        """Record an issuer-stated model-provider policy as an open assumption."""
+        from setrya.core.assumptions import retention_evidence
+
+        return cls(provider, key, owner, "configuration", retention_evidence(setting), follow_up, subject_ref)
+
 
 @dataclass(frozen=True)
 class Maintenance:

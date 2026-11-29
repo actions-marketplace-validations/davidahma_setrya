@@ -9,6 +9,7 @@ Generate scan and coverage reports with the [copy-site check](copy-coverage.md),
 ```json
 {
   "format": "setrya.assessment-input.v1",
+  "execution": {"operator": "support-platform-team", "environment": "staging"},
   "repositories": [
     {
       "name": "support",
@@ -35,9 +36,11 @@ Cosign 3 signs the exact `assessment.json` bytes. The report binds `summary.md` 
 
 Copy scans and coverage exports describe what their input files report. A map entry identifies work to test. The builder replays receipt contents without contacting the application. A clean recorded checkout or commit-bearing coverage export that differs from the plan blocks the build. Older receipts, dirty checkouts, and unpinned checks carry no checkout binding. The signature authenticates the report's issuer. The issuer's controls establish which inputs and runner it trusted.
 
+The optional `execution` field states who ran the assessment and in which environment. The summary identifies these declarations and any receipt with its own recorded observer. Unattributed receipts stay visible. Provider retention assumptions are listed with their owners and dates. To verify that Setrya ran a synthetic assessment in its designated workflow, use the [Setrya operator trust policy](independent-assessment.md).
+
 ## Compare a client release with its approved baseline
 
-Add a `client` label to both assessment plans. This keeps the scope with the signed report and includes replayed person drills and read-only deletion observations. Supply the approved assessment digest from your review system. If the candidate should match a particular deployed build, supply a deployment record obtained independently of the candidate issuer.
+Add a `client` label to both assessment plans. This keeps the scope with the signed report and includes replayed person drills, read-only deletion observations, and [outside-in probes](outside-in.md). Outside-in checks remain scoped to the probe plan and public API. Supply the approved assessment digest from your review system. If the candidate should match a particular deployed build, supply a deployment record obtained independently of the candidate issuer.
 
 ```sh
 setrya assess compare approved-assessment candidate-assessment \
@@ -51,11 +54,13 @@ Attach `approval.md` and `customer.md` to the existing approval ticket. Keep `co
 
 The comparison sends a candidate back for review when it loses coverage, reports a coverage gap or an open item, finds a residual, or changes the observed environment, origin, or HTTP behavior digest. It uses stable scope identifiers to detect individual route, copy-review and journal entries that disappear from retained reports. A changed Git release needs a clean checkout binding or the independently supplied deployment pin. A changed deployed build or certificate needs the deployment pin. The pin confirms the deployment identity. If the HTTP behavior SHA-256 changed, review the test file that produced the new digest before approving the release.
 
+An assessment can include a deployment-pinned drill alongside outside-in answers. The pin applies to the drill. The probe records its own origin, callers, and windows, and a probe-only assessment has no deployment pin. To verify a Setrya operator claim in a comparison, verify the original assessment with the operator trust policy.
+
 The command accepts the existing Cosign public-key or keyless trust options. The two input assessments must use the same independently supplied verification policy. Older assessments and comparison attachments still verify against their signed contents. If an assessment lacks query roles, rebuild it from the recorded receipts with the current Setrya release before using the comparison for approval.
 
 ## Verify without installing tools
 
-Download the [offline verifier](https://github.com/davidahma/setrya/releases/download/v1.18.0/setrya-verify-offline.html) independently of the sender and open it in a browser. Select all files from one assessment or draft receipt exchange.
+Download the [offline verifier](https://github.com/davidahma/setrya/releases/download/v1.19.0/setrya-verify-offline.html) independently of the sender and open it in a browser. Select all files from one assessment or draft receipt exchange.
 
 - For detached signatures, select the trusted Cosign P-256 PEM public key from your organization's approved channel. Confirm the displayed key fingerprint against your trust record.
 - For keyless signatures, select an independently provisioned Sigstore trust root and enter the exact expected certificate identity and OIDC issuer. The page checks the signing certificate and transparency-log proof.

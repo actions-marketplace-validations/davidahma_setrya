@@ -11,11 +11,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from setrya.casework import exchange, oscal, profiles
+from setrya.casework import assessment, exchange, oscal, profiles
+from setrya.casework.receipt_summary import receipt_summary
 from setrya.casework.handoff import verify_handoff
 from setrya.cli import main
 from setrya.core.inputs import InvalidReport
-from setrya.erasure import run_shared
+from setrya.erasure import ExternalItem, run_shared
 from setrya.examples import legal_hold, memory_files
 from setrya.examples.workspace import CASE, open_fixture
 
@@ -52,7 +53,7 @@ class OscalExportTests(unittest.TestCase):
         self.enterContext(patch.object(exchange.signing, "verify_bytes", side_effect=verify))
 
     def issue(self, *, guarded=True, missing_answers=False, missing_stores=False, missing_scans=False,
-              keyless=False, authorize_erase=None):
+              keyless=False, authorize_erase=None, provider_retention=()):
         original, bundle = self.root / "receipt", self.root / "exchange"
         case = replace(CASE, controls=(CONTROL,), scan_stores=("notes",) if missing_scans else CASE.scan_stores)
         with open_fixture(shared=True, guarded=guarded, record_writes=True) as (subject, app, items):
@@ -81,7 +82,9 @@ class OscalExportTests(unittest.TestCase):
 
                     app.scan = scan
             run_shared(subject, case=case, application=app, mode="write-back",
-                       output=original, external_items=items, journal=app.journal, cancel_hold=app.cancel_and_drain,
+                       output=original, external_items=(*items, *(replace(item, subject_ref=subject.ref)
+                                                                  for item in provider_retention)), journal=app.journal,
+                       cancel_hold=app.cancel_and_drain,
                        authorize_erase=authorize_erase)
         exchange.pack(original, output=bundle, system="fictional-support", version="1",
                       synthetic=True, key=None if keyless else self.key)
@@ -136,6 +139,35 @@ class OscalExportTests(unittest.TestCase):
         result, = document["results"]
         self.assertEqual(self.props(result)["technical-verdict"], "FAIL")
         self.assertEqual(self.props(result)["review-status"], "RESIDUAL_FOUND")
+
+    def test_stated_retention_survives_replay_assessment_and_oscal(self):
+        item = ExternalItem.provider_retention("model-api", "zero-data-retention", owner="platform",
+                                               follow_up="2027-01-15")
+        bundle = self.issue(provider_retention=(item,))
+        for audience in ("engineer", "reviewer", "customer"):
+            with self.subTest(audience=audience):
+                self.assertIn("zero data retention", receipt_summary(self.root / "receipt", audience=audience))
+        result, = self.export(bundle)["results"]
+        retention, = [self.props(row) for row in result["observations"] if self.props(row).get("retention-setting")]
+        self.assertEqual(retention["stated-assumption"], "model-provider-retention")
+        self.assertEqual(retention["retention-setting"], "zero-data-retention")
+        self.assertEqual(retention["technical-verdict"], "PASS")
+        self.assertEqual(retention["review-status"], "OPEN_ITEMS")
+        plan = self.root / "assessment-plan.json"
+        plan.write_text(json.dumps({"format": assessment.PLAN, "client": "support",
+                                    "execution": {"operator": "Example vendor", "environment": "staging"},
+                                    "repositories": [{"name": "app", "commit": "2" * 40,
+                                                      "receipts": ["receipt"], "checks": []}]}))
+        output = self.root / "assessment"
+        signed = assessment.build(plan, output, key=self.key)
+        receipt, = signed["repositories"][0]["receipts"]
+        self.assertEqual(receipt["assumptions"], [{"provider": "model-api", "setting": "zero-data-retention",
+                                                  "owner": "platform", "due": "2027-01-15"}])
+        self.assertIn("stated provider retention", receipt["details"]["customer_summary"].lower())
+        with patch.object(assessment.signing, "verify_bytes"):
+            summary = assessment.verify(output, key=self.key)
+        self.assertIn("Example vendor in staging (declared)", summary.splitlines()[0])
+        self.assertIn("zero data retention", summary)
 
     def test_public_draft_records_version_and_digest_without_a_control_finding(self):
         draft = SAMPLE.parents[1] / "control-mappings" / "2026-11-26-draft.1.json"

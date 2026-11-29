@@ -285,9 +285,20 @@ def stored_fact(marker, reviewed, settings):
     return StoredFact(present, digests.union(reviewed_digests))
 
 
+def provider_assumptions(settings):
+    entries = settings.get("provider_retention", [])
+    if not isinstance(entries, list) or len(entries) > 128:
+        raise InputError("Expected a bounded list of model-provider retention assumptions.")
+    items = []
+    for entry in entries:
+        fields(entry, ("provider", "setting", "owner"), ("key", "follow_up"))
+        items.append(ExternalItem.provider_retention(**entry))
+    return tuple(items)
+
+
 def split_settings(behavior, config):
     fields(behavior, ("format", "facts", "artifacts"), ("samples", "controls"))
-    fields(config, ("format", "record", *_BINDINGS), ("retention_exceptions",))
+    fields(config, ("format", "record", *_BINDINGS), ("retention_exceptions", "provider_retention"))
     if behavior["format"] != BEHAVIOR_FORMAT or config["format"] != DEPLOYMENT_FORMAT:
         raise InputError("Expected matching HTTP behavior and deployment file formats.")
     artifacts, stores = behavior["artifacts"], config["stores"]
@@ -318,7 +329,7 @@ def split_settings(behavior, config):
     settings = {key: config[key] for key in _BINDINGS} | {
         key: behavior[key] for key in ("facts", "samples", "controls") if key in behavior
     }
-    return {**settings, "stores": bound}, tuple(items)
+    return {**settings, "stores": bound}, tuple(items) + provider_assumptions(config)
 
 
 def load_case(path, *, deployment_path=None, locate=False):
@@ -330,10 +341,11 @@ def load_case(path, *, deployment_path=None, locate=False):
     deployment, deployment_locations, exceptions = None, {}, ()
     environment = ("subject", "subject_ref_env"), ("erase authorization", "erase_token_env")
     if deployment_path is None:
-        fields(settings, ("format", "origin_env", "facts", *_BINDINGS), ("samples", "controls"))
+        fields(settings, ("format", "origin_env", "facts", *_BINDINGS), ("samples", "controls", "provider_retention"))
         if settings["format"] != FORMAT:
             raise InputError("Use --deployment with a split HTTP behavior file.")
         environment += (("read/erase origin", "origin_env"),)
+        exceptions = provider_assumptions(settings)
     else:
         deployment_path = Path(deployment_path).resolve()
         if deployment_path == source or deployment_path.suffix.lower() not in (".yml", ".yaml"):

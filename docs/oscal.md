@@ -45,6 +45,8 @@ The `check-outcome` is `FAIL` if any scoped check failed, `NOT TESTED` if eviden
 
 Attach the Assessment Results JSON with the original four-file exchange and the intended Assessment Plan. Keep their relative paths intact, and use your governing SSP and catalog where applicable. Keep the detached or keyless trust policy with the reviewer. The export references the signed evidence and carries receipt, evidence, plan and map digests, the exchange signer, verification time, recorded verdict and open items. Unsigned map entries and ticket labels come from the reviewer. A control reference already bound to the receipt is identified separately.
 
+A stated model-provider retention setting appears on the open-items observation as `stated-assumption` and `retention-setting`. Its owner and date remain visible. Review the configuration or agreement with that owner before drawing conclusions about provider retention.
+
 Verify the underlying evidence with `setrya receipt verify-exchange`. The OSCAL document is a local export. Signature verification and technical replay apply to the original exchange. Setrya makes no network requests for the Assessment Plan or mapping citations. Review the export and original files for sensitive system names, ticket references and observations before sending them through an approved channel. [Offline receipt verification](receipt-exchange.md)
 
 ## Attachments for Vanta and Drata

@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import datetime
 import re
 
+from setrya.core.assumptions import retention_label, retention_setting
 from setrya.offboarding.inputs import require
 from setrya.receipt_format import FORMAT_V3
 from .profiles import BRANCHES, CRYPTO, VENDOR
@@ -57,6 +58,9 @@ def customer_text(receipt, *, case_id=None, failure_kinds=()):
         lines.append(f"The approved discovery case covered {len(receipt['services'])} declared services.")
     elif receipt.get("profile") == "observed-deletion":
         lines.append(f"The observer checked {_count(len(receipt['checks']), 'recorded copy', 'recorded copies')} for the completed request.")
+    elif profile == "outside-in":
+        lines.append(f"The observer checked {_count(len(receipt['checks']), 'answer surface')} using the application API.")
+        lines.append("The result covers the tested answers. Store deletion and provider retention require separate evidence.")
     elif receipt.get("profile") == "follow-up":
         lines.append("This review revisited outstanding items from an earlier deletion record.")
     elif receipt.get("profile") == BRANCHES:
@@ -88,7 +92,8 @@ def customer_text(receipt, *, case_id=None, failure_kinds=()):
             lines.append("This earlier receipt did not record repeated-answer coverage.")
     verdict = receipt["technical_verdict"]
     lines.append({
-        "PASS": "The recorded checks met their deletion and preservation requirements.",
+        "PASS": ("No target answers were observed in the recorded post-deletion checks, and the control survived."
+                 if profile == "outside-in" else "The recorded checks met their deletion and preservation requirements."),
         "FAIL": _failure_text(failure_kinds),
         "ERROR": "An error prevented a reliable conclusion.",
         "NOT TESTED": "The evidence was insufficient to confirm the requested checks.",
@@ -106,6 +111,8 @@ def customer_text(receipt, *, case_id=None, failure_kinds=()):
             status = item.get("status", "").lower()
             if item.get("evidence") == "remote-copies-uninspected":
                 label = "Remote copies were not inspected"
+            elif retention := retention_label(retention_setting(item)):
+                label = f"Stated provider retention for {item['store']}: {retention}"
             elif kind == "restore-window":
                 label = "Backup restore window"
             elif "retain" in status or kind in ("retained", "backup") or "retention" in status:

@@ -214,7 +214,7 @@ open_fixture = partial(workspace_fixture, shared=True, guarded=False, record_wri
             main(["--help"])
         help_text = out.getvalue()
         self.assertIn(POSITIONING, help_text)
-        self.assertIn("{init,run,doctor,replay,demo,journal,branches,conformance,crypto-erasure,mcp,receipt,recheck,discovery,route-coverage,coverage-drift,assess,observe,verify}", help_text)
+        self.assertIn("{init,run,doctor,replay,demo,journal,branches,conformance,crypto-erasure,mcp,receipt,recheck,discovery,route-coverage,coverage-drift,assess,probe,observe,verify}", help_text)
         self.assertIn("doctor", help_text)
         self.assertIn("scan Python PDF writes", help_text)
         self.assertNotIn("qualify", help_text)

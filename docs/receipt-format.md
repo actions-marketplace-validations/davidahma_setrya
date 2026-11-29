@@ -6,6 +6,8 @@ The `branch-lineage` profile checks store derivations and disclosed restore wind
 
 Keep the whole directory. Run `setrya replay DIRECTORY` to recompute the decision offline or add `--case-review` to require closure of open items. The public Python reviewer accepts the same evidence.
 
+Record a model provider's stated retention setting with `ExternalItem.provider_retention("model-api", "zero-data-retention", owner="platform", subject_ref=subject.ref)` and pass the item in `external_items` when running the drill. Add `follow_up` with a date if the owner needs to recheck it. It remains an open configuration assumption even when the application stores pass. Available settings include `zero-data-retention`, `modified-abuse-monitoring`, `standard`, `custom`, and `unknown`. Keep contracts, account identifiers, and credentials out of the receipt. [Result scope](what-a-setrya-result-proves.md)
+
 ```python
 from setrya.receipts import exit_code, replay, summary
 

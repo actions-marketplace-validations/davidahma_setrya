@@ -17,6 +17,11 @@ PARENT = "parent"
 MAX_LINKS = 8
 
 
+def _require_store_followup(parent):
+    require(parent.get("profile") != "outside-in",
+            "Continue an outside-in observation with setrya probe run PLAN --prior RECEIPT --day 1 or --day 7.")
+
+
 def copy_source(source, target, budget, depth=0, *, read=snapshot):
     """Copy only protocol-defined inputs needed for replay. Never archive neighbouring application files."""
     from setrya.discovery import case as discovery
@@ -169,6 +174,7 @@ def derive_followup(e, folder):
     fields(e, "format parent_sha256 observed_at checks")
     require(e["format"] == "setrya.follow-up.v1", "Unexpected follow-up evidence.")
     parent, digest = parent_receipt(folder)
+    _require_store_followup(parent)
     require(e["parent_sha256"] == digest, "Follow-up is linked to a different receipt.")
     observed = stamp(e["observed_at"])
     require(observed >= stamp(parent.get("drill_observed_at") or parent["observed_at"]), "Follow-up precedes the original observation.")
@@ -228,6 +234,7 @@ def recheck(receipt, *, output, inventory_file=None, journal=None, expected_pare
     with new_bundle(output) as folder:
         copy_source(source, folder / PARENT, [128 * 1024 * 1024])
         parent, digest = parent_receipt(folder)
+        _require_store_followup(parent)
         require(parent.get("profile") not in (CRYPTO, VENDOR),
                 "Repeat the original crypto-erasure verification or vendor self-check to obtain a new observation.")
         require(expected_parent_sha256 in (None, digest), "Original receipt fingerprint differs from the supplied pin.")
