@@ -196,6 +196,16 @@ def _check_deployment(receipt, expected):
     check_pin(receipt.get("deployment"), expected)
 
 
+def check_assessment_deployment(manifest, expected):
+    from setrya.core.deployment import validate_record
+
+    validate_record(expected)
+    rows = [row["details"] for repo in manifest["repositories"] for row in repo["receipts"]
+            if "details" in row and row["profile"] != "outside-in"]
+    require(rows, "No receipts with deployment evidence were supplied.")
+    for details in rows:
+        _check_deployment(details, expected)
+
 
 def _hash(value):
     require(isinstance(value, str) and _SHA256.fullmatch(value), "Invalid assessment digest.")
@@ -452,11 +462,7 @@ def read_signed(directory, *, key=None, identity=None, issuer=None, trusted_root
     require(manifest["files"] == {SUMMARY: _digest(summary)} and summary == _summary(manifest),
             "Summary differs from the signed assessment.")
     if expected_deployment is not None:
-        rows = [row["details"] for repo in manifest["repositories"] for row in repo["receipts"]
-                if "details" in row and row["profile"] != "outside-in"]
-        require(rows, "No receipts with deployment evidence were supplied.")
-        for details in rows:
-            _check_deployment(details, expected_deployment)
+        check_assessment_deployment(manifest, expected_deployment)
     return manifest, _digest(raw), summary
 
 

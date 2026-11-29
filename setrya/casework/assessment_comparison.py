@@ -225,13 +225,7 @@ def _validate(result):
         require(entry["assessment"].get("client") == result["client"], "Assessment client differs from comparison scope.")
     require(result["previous"]["sha256"] != result["candidate"]["sha256"], "Choose two distinct assessments.")
     if "deployment_pinned" in result:
-        from setrya.core.deployment import check_pin, validate_record
-
-        validate_record(result["deployment_pinned"])
-        rows = [row for repo in result["candidate"]["assessment"]["repositories"] for row in repo["receipts"]]
-        require(rows, "Candidate receipt is required for deployment pinning.")
-        for row in rows:
-            check_pin(row["details"]["deployment"], result["deployment_pinned"])
+        assessment.check_assessment_deployment(result["candidate"]["assessment"], result["deployment_pinned"])
     require(stamp(result["previous"]["assessment"]["issued_at"]) < stamp(result["candidate"]["assessment"]["issued_at"]),
             "Candidate assessment must follow the approved assessment.")
     fields(result["files"], f"{SUMMARY} {CUSTOMER}")
