@@ -6,7 +6,8 @@ import vm from "node:vm";
 import {webcrypto} from "node:crypto";
 
 const {positionals, values} = parseArgs({
-  allowPositionals: true, options: {vectors: {type: "string"}, signed: {type: "string"}, root: {type: "string"}}
+  allowPositionals: true, options: {vectors: {type: "string"}, signed: {type: "string"}, root: {type: "string"},
+    operator: {type: "string"}}
 });
 const [verifier, output] = positionals;
 assert.equal(positionals.length, 2, "Pass the rendered HTML and detached assessment fixture directory.");
@@ -67,7 +68,7 @@ if (values.vectors) {
   console.log("Browser and CLI exchange checks matched " + matrix.length + " fixture outcomes within their advertised scope.");
 }
 
-if (values.signed || values.root) {
+if (values.signed) {
   assert.ok(values.signed && values.root, "Pass both the signed exchange directory and independently provisioned root.");
   const trust = await file(values.root);
   const policy = {kind: "sigstore-bundle", trust,
@@ -104,6 +105,26 @@ if (values.signed || values.root) {
   const changed = await adjust(signed, "exchange.json", bytes => Buffer.concat([bytes, Buffer.from("\n")]));
   await assert.rejects(scope.verifyBundle(changed, undefined, {policy}), {code: "WRONG_SIGNER"});
   console.log("Checked four public keyless exchanges with offline signer and log proof verification.");
+}
+
+if (values.operator) {
+  assert.ok(values.root, "Pass the independently provisioned public root for the Setrya operator.");
+  const trust = await file(values.root);
+  const policy = {kind: "sigstore-bundle", trust,
+    identity: "https://github.com/davidahma/setrya/.github/workflows/independent-assessment.yml@refs/heads/main",
+    issuer: "https://token.actions.githubusercontent.com"};
+  const signed = await filesAt(values.operator);
+  const verified = await scope.verifyBundle(signed, undefined, {policy});
+  assert.ok(verified.detail.includes("Setrya in synthetic-github-actions (verified workflow)"));
+  await assert.rejects(scope.verifyBundle(signed, undefined, {policy: {...policy, identity: policy.identity + "-wrong"}}),
+    {code: "WRONG_SIGNER"});
+  const missing = await adjust(signed, "assessment.sig", bytes => {
+    const bundle = JSON.parse(bytes);
+    delete bundle.verificationMaterial.tlogEntries[0].inclusionProof;
+    return Buffer.from(JSON.stringify(bundle));
+  });
+  await assert.rejects(scope.verifyBundle(missing, undefined, {policy}), {code: "WRONG_SIGNER"});
+  console.log("Verified the Setrya operator assessment and rejected a missing inclusion proof and wrong signer.");
 }
 
 for (const id of ["bundle", "key", "policy", "ticket", "frame", "deployment", "commit", "identity", "issuer", "trust"]) {

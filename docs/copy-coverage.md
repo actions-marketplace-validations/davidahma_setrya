@@ -62,10 +62,10 @@ The suggested TypeScript YAML path lets the reviewer find the HTTP case and repl
 
 ## Run it in a pull request
 
-[Download the release workflow](https://github.com/davidahma/setrya/releases/download/v1.18.0/setrya-copy-quickstart.yml) and save it under `.github/workflows/` in your repository. A read-only job with full Git history calls the SHA-pinned Setrya Action with `operation: copy-scan` and the event's base and candidate commits. It publishes a JSON report and a job summary. The advisory step succeeds and sets `exit-code` to 3 when sites need review or coverage is unknown. A scan error fails the step.
+[Download the release workflow](https://github.com/davidahma/setrya/releases/download/v1.19.0/setrya-copy-quickstart.yml) and save it under `.github/workflows/` in your repository. A read-only job with full Git history calls the SHA-pinned Setrya Action with `operation: copy-scan` and the event's base and candidate commits. It publishes a JSON report and a job summary. The advisory step succeeds and sets `exit-code` to 3 when sites need review or coverage is unknown. A scan error fails the step.
 
 A separate job can post the bounded summary with `operation: copy-comment` and `pull-requests: write`. Use this job on same-repository PRs, without a repository checkout or an application test step. It updates one copy review comment, including when the scan fails, and skips superseded PR commits. Fork PRs can read the workflow run and any published report. The JSON report includes sites omitted from the bounded comment and a starter mapping per site.
 
-For TypeScript, set `copy-language: typescript` under the **scan** step's `with` inputs and install `'setrya[typescript]==1.18.0'` in that job. Use `copy-language: all` for mixed repositories. Keep the comment job separate.
+For TypeScript, set `copy-language: typescript` under the **scan** step's `with` inputs and install `'setrya[typescript]==1.19.0'` in that job. Use `copy-language: all` for mixed repositories. Keep the comment job separate.
 
 Use the [first deletion drill](github-action.md) to observe what survives a completed deletion once you have a storage lead to check. The [changed-route check](coverage.md#find-changed-routes-without-matching-tests) covers registered retrieval routes and jobs as a separate view of the application.

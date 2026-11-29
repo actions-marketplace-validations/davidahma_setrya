@@ -9,6 +9,7 @@ import re
 from tempfile import TemporaryDirectory
 
 from setrya.offboarding.inputs import publish_new, read_regular_bytes, require, unique_fields
+from setrya.probe import PROFILE as OUTSIDE_IN
 from setrya.receipt_format import FORMAT_V3, MAX_BUNDLE_FILE_BYTES, RECEIPT
 
 OBSERVED = "observed-deletion"
@@ -16,7 +17,7 @@ FOLLOWUP = "follow-up"
 BRANCHES = "branch-lineage"
 CRYPTO = "crypto-erasure"
 VENDOR = "vendor-conformance"
-PROFILES = (OBSERVED, FOLLOWUP, BRANCHES, CRYPTO, VENDOR)
+PROFILES = (OBSERVED, FOLLOWUP, BRANCHES, CRYPTO, VENDOR, OUTSIDE_IN)
 EVIDENCE = "observation-evidence.json"
 
 
@@ -82,6 +83,9 @@ def derive(profile, evidence, digest, folder):
     elif profile == CRYPTO:
         from .crypto_erasure import derive_crypto
         result = derive_crypto(evidence)
+    elif profile == OUTSIDE_IN:
+        from ..probe.evidence import derive as derive_outside_in
+        result = derive_outside_in(evidence)
     else:
         require(profile == VENDOR, "Unsupported observation profile.")
         from ..vendor.report import derive as derive_vendor
@@ -114,6 +118,9 @@ def summary(receipt):
     if profile == CRYPTO:
         from .crypto_erasure import summary as crypto_summary
         return crypto_summary(receipt)
+    if profile == OUTSIDE_IN:
+        from ..probe.evidence import summary as outside_in_summary
+        return outside_in_summary(receipt)
     if profile == VENDOR:
         from ..vendor.report import summary as vendor_summary
         return vendor_summary(receipt)

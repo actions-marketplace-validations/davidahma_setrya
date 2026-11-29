@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.19.0
+
+- Probe what an application still returns after deletion through its JSON API. Record the positive baseline and retained control, then replay day 0, 1, and 7 observations offline.
+- State who ran an assessment and where. A designated Setrya workflow signs a synthetic assessment under its own Sigstore identity and verifies the public transparency entry offline.
+- Record stated model-provider retention as an open assumption in receipts, assessments, and OSCAL exports.
+- Keep 1.x compatible through February 25, 2027 and provide security and verdict-correctness fixes through August 25, 2027.
+
 ## 1.18.0
 
 - Report unknown copy coverage for skipped source and unresolved storage writes. Scan JavaScript and CommonJS, recognize common SQL clients, and flag Python and Node background writes.

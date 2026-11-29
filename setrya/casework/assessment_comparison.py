@@ -44,6 +44,9 @@ def _label_surface(surface):
         return f"Delayed worker on {parts[0]} in {parts[1]}"
     if kind == "observed-copy":
         return f"Store {parts[0]}, key digest {parts[1][:12]}"
+    if kind == "outside-in":
+        origin, lane, caller, route, check, digest = parts
+        return f"Outside-in {lane} probe {check} by {caller} at {origin}{route}, plan digest {digest[:12]}"
     if kind == "maintenance":
         route, conversation, step, store, key, action = parts
         return f"Maintenance step {step} on {route} in {conversation}, {store}/{key} ({action})"
@@ -188,8 +191,11 @@ def _outputs(result):
                 marker = " · Erased data found" if detail["residual"] else ""
                 engineering.append(f"- {row['verdict']} · {row['review']}{marker} · `{row['receipt_sha256']}`")
                 engineering.extend(f"  - {_markdown(line)}" for line in detail["failures"])
+                engineering.extend(f"  - Gap · {_markdown(line)}" for line in detail.get("gaps", ()))
             for item in issues:
                 description = f"{item['surface']} · {item['kind']} · Owner {item['owner'] or 'unassigned'}"
+                if "assumption" in item:
+                    description += f" · {item['assumption']}"
                 engineering.append(f"- {_markdown(description)} · Due {item['due'] or 'unrecorded'}")
             customer.extend((f"## {name}", ""))
             for row in current:
@@ -198,6 +204,10 @@ def _outputs(result):
         engineering.append("")
     disposition = "READY FOR APPROVAL" if ready else "SEND BACK FOR REVIEW"
     engineering[2:2] = [f"**{disposition}**", ""]
+    candidate = result["candidate"]["assessment"]
+    if "execution" in candidate:
+        for lines in (engineering, customer):
+            lines[:0] = [assessment.execution_line(candidate, embedded=True), ""]
     return {SUMMARY: ("\n".join(engineering) + "\n").encode(), CUSTOMER: ("\n".join(customer) + "\n").encode()}
 
 

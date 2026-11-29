@@ -118,6 +118,16 @@ retention_exceptions:
 
 Map every behavior store in the deployment. The optional `keys` mapping binds every logical artifact in its store, and it defaults to using the logical names as physical keys. Each retained exception names a separate store, an owner and an expiry date. It remains an open item, including after expiry until follow-up evidence resolves it. An exception cannot replace a required store check. Use `--case-review` to keep a technically passing run with an open item out of the approval gate.
 
+Record the provider's stated model retention setting in the deployment file or the combined HTTP case. Setrya keeps it as an open configuration assumption and carries it into assessments and OSCAL exports.
+
+```yaml
+provider_retention:
+  - provider: model-api
+    setting: zero-data-retention
+    owner: platform
+    follow_up: "2027-01-15"
+```
+
 Use the exact canonical HTTPS origin and the SHA-256 fingerprint of the serving leaf certificate in DER form. Setrya validates the certificate chain and hostname using the local trust store, then checks the leaf fingerprint on the actual connection before sending a bearer token. Return an `X-Setrya-Build` response header with the running build for every answer and deletion acknowledgement. For the split case, the erasure route must compare `If-Match: "<build-id>"` to the running build before applying deletion and respond `412` on a mismatch. Keep credentials in the named environment variables.
 
 ```sh

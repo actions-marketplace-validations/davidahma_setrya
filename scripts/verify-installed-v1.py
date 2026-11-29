@@ -31,6 +31,9 @@ with TemporaryDirectory() as tmp:
     call(path, "replay", "workspace/broken", code=1)
     call(path, "replay", "workspace/guarded")
     call(path, "replay", "workspace/guarded", "--case-review", code=3)
+    call(path, "probe", "demo", "--output", "probes")
+    for lane, code in (("broken", 1), ("guarded", 0), ("baseline-absent", 3)):
+        call(path, "replay", f"probes/{lane}/receipt", code=code)
     call(path, "recheck", "workspace/guarded", "--output", "follow-up", code=3)
     call(path, "replay", "follow-up", "--case-review", code=3)
     for audience in ("engineer", "reviewer", "customer"):

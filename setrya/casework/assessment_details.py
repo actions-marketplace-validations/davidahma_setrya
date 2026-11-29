@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from setrya.core.assumptions import retention_label, retention_setting
 from setrya.core.inputs import require
 from setrya.core.receipt_v3 import (
     GROUPED_EVIDENCE_FORMATS,
@@ -11,17 +12,24 @@ from setrya.core.receipt_v3 import (
 )
 
 from .customer import customer_text
-from .profiles import day, fields, sha
+from .profiles import day, fields, sha, stamp
 from .receipt_summary import _read_drill_evidence
 
 _SURFACES = {"copy": (4,), "query": (5, 6), "scan": (2,), "observed-copy": (3,), "worker": (3,),
-             "maintenance": (7,)}
+             "maintenance": (7,), "outside-in": (7,)}
 
 
 def details(receipt, path):
-    require(receipt.get("scope") == "person" and receipt.get("profile") in (None, "observed-deletion"),
-            "Client comparisons accept person drills and read-only deletion observations.")
-    if receipt.get("profile") == "observed-deletion":
+    profile = receipt.get("profile")
+    require(receipt.get("scope") == "person" and profile in (None, "observed-deletion", "outside-in"),
+            "Client assessments accept person drills, read-only deletion observations and outside-in probes.")
+    if profile == "outside-in":
+        from setrya.probe.evidence import failure_kinds
+
+        surfaces = {("outside-in", receipt["observer"]["origin"], row["lane"], row["caller"], row["route"],
+                     row["id"], receipt["plan_sha256"]) for row in receipt["checks"] if row["status"] in ("PASS", "FAIL")}
+        kinds = failure_kinds(receipt)
+    elif profile == "observed-deletion":
         surfaces = {("observed-copy", row["store"], row["key_sha256"]) for row in receipt["checks"]
                     if row["status"] in ("ABSENT", "PRESENT")}
         kinds = {"residual"} if any(row["status"] == "PRESENT" for row in receipt["checks"]) else set()
@@ -30,15 +38,25 @@ def details(receipt, path):
         surfaces = _drill_surfaces(receipt, evidence)
         kinds = post_erasure_findings(evidence, grouped=evidence["format"] in GROUPED_EVIDENCE_FORMATS)[0].kinds
 
-    return {
+    items = []
+    for row in receipt.get("open_items", ()):
+        item = {"surface": row["store"], "kind": row["kind"], "owner": row.get("owner"), "due": row.get("follow_up")}
+        if label := retention_label(retention_setting(row)):
+            item["assumption"] = f"Stated provider retention: {label}"
+        items.append(item)
+    result = {
         "observed": [list(row) for row in sorted(surfaces)],
         "failures": list(receipt.get("failures", ())),
         "residual": "residual" in kinds,
-        "open_items": [{"surface": row["store"], "kind": row["kind"], "owner": row.get("owner"),
-                        "due": row.get("follow_up")} for row in receipt.get("open_items", ())],
+        "open_items": items,
         "customer_summary": customer_text(receipt, failure_kinds=kinds),
         "deployment": receipt.get("deployment"),
     }
+    if gaps := receipt.get("gaps"):
+        result["gaps"] = list(gaps)
+    if profile == "outside-in":
+        result["windows"] = [{"phase": row["phase"], "observed_at": row["observed_at"]} for row in receipt["windows"]]
+    return result
 
 
 def _drill_surfaces(receipt, evidence):
@@ -79,7 +97,7 @@ def _rows(value, limit):
 
 
 def validate_details(value):
-    fields(value, "observed failures residual open_items customer_summary deployment")
+    fields(value, "observed failures residual open_items customer_summary deployment", ("gaps", "windows"))
     require(type(value["residual"]) is bool, "Invalid comparison residual state.")
     surfaces = _rows(value["observed"], 2048)
     query_widths = set()
@@ -98,19 +116,37 @@ def validate_details(value):
             _text(part, 1024)
         if row[0] == "observed-copy":
             sha(row[2])
+        if row[0] == "outside-in":
+            sha(row[-1])
     require(len(query_widths) <= 1, "Inconsistent observed query roles.")
     require(list(map(tuple, surfaces)) == sorted({tuple(row) for row in surfaces}),
             "Duplicate or unordered observed surface.")
     for line in _rows(value["failures"], 640):
         _text(line, 4096)
+    for line in _rows(value.get("gaps", []), 640):
+        _text(line, 4096)
+    if "windows" in value:
+        from setrya.probe.evidence import PHASES
+
+        windows = _rows(value["windows"], len(PHASES))
+        prior = None
+        require(windows, "Missing outside-in observation windows.")
+        for expected, row in zip(PHASES, windows):
+            fields(row, "phase observed_at")
+            moment = stamp(row["observed_at"])
+            require(row["phase"] == expected and (prior is None or prior <= moment), "Invalid outside-in observation order.")
+            prior = moment
     for row in _rows(value["open_items"], 640):
-        fields(row, "surface kind owner due")
+        fields(row, "surface kind owner due", ("assumption",))
         _text(row["surface"], 1024)
         _text(row["kind"], 96)
         if row["owner"] is not None:
             _text(row["owner"], 1024)
         if row["due"] is not None:
             day(row["due"])
+        if "assumption" in row:
+            require(row["kind"] == "configuration", "Retention assumptions require configuration evidence.")
+            _text(row["assumption"], 128)
     text = value["customer_summary"]
     require(isinstance(text, str) and 0 < len(text) <= 128 * 1024
             and all(not line or line.isprintable() for line in text.split("\n")), "Invalid customer summary.")

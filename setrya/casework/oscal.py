@@ -341,10 +341,18 @@ def export_results(directory, *, assessment_plan, mapping, output, ticket=None, 
             f"{details['check-outcome']} · {description} Receipt verdict {verdict['technical-verdict']}.",
             stamp=collected, evidence=[f"{bundle_ref}/{ref}" for ref in refs], attributes=properties,
         ))
-    for item in manifest["open_items"]:
+    from setrya.core.assumptions import retention_label, retention_setting
+
+    for index, item in enumerate(manifest["open_items"]):
         properties = {f"open-item-{key.replace('_', '-')}": value for key, value in item.items() if key != "evidence"}
+        setting = retention_setting(receipt["open_items"][index])
+        assumption = retention_label(setting)
+        description = "Open item recorded in the signed exchange."
+        if assumption:
+            properties.update({"stated-assumption": "model-provider-retention", "retention-setting": setting})
+            description = f"Stated model-provider assumption: {assumption}. Verification remains open."
         observations.append(_observation(
-            f"Open item recorded in the signed exchange. Receipt verdict {verdict['technical-verdict']}.",
+            f"{description} Receipt verdict {verdict['technical-verdict']}.",
             stamp=collected, evidence=[f'{bundle_ref}/{item["evidence"]}'], attributes={**verdict, **properties},
         ))
     controls = [{"control-id": value} for value in sorted(reviewed_controls)]

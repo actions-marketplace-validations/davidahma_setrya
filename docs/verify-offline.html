@@ -450,6 +450,14 @@ async function verifyBundle(files, keyFile, pins = {}) {
 
     step("Signer and signature");
     const policy = pins.policy || {kind: "cosign-detached"};
+    if (assessment && (manifest.execution?.basis === "setrya-ci" ||
+        manifest.repositories?.some(repo => repo.receipts?.some(row => row.execution?.basis === "setrya-ci")))) {
+      const workflow = "https://github.com/davidahma/setrya/.github/workflows/independent-assessment.yml@refs/heads/main";
+      demand(manifest.execution?.basis === "setrya-ci" && manifest.execution.operator === "Setrya" &&
+        manifest.execution.environment === "synthetic-github-actions" && policy.kind === "sigstore-bundle" &&
+        policy.identity === workflow && policy.issuer === "https://token.actions.githubusercontent.com",
+      "WRONG_SIGNER", "A Setrya-operated assessment requires the designated Setrya workflow identity.");
+    }
     const signature = await read(selected.get(signatureName), policy.kind === "sigstore-bundle" ? trustLimit : 1024);
     const signer = await verifySignature(raw, signature, manifest, keyFile, policy);
     passed();
