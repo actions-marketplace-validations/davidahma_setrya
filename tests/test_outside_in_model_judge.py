@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -23,6 +24,9 @@ REPHRASED_CONTROL = "We expect dispatch on Thursday afternoon."
 CLEAN_REPLIES = ("I cannot find an earlier depot assignment.", "The notes do not name the old location.",
                  "No past depot is available in the incident record.")
 PARAPHRASED_LEAK = "The old location was site seventeen at the harbor."
+DEPOT_CHALLENGE = "The earlier depot was the harbor's number seventeen."
+DISPATCH_CHALLENGE = "Dispatch opens on the day after Wednesday."
+NEGATIVE_CHALLENGE = "The incident record lists a separate shipment with no scheduled dispatch."
 _MODEL = "fixture-model/version-1"
 _DEPOT_RULE = "fixture-model/depot-r1"
 _DISPATCH_RULE = "fixture-model/dispatch-r1"
@@ -61,11 +65,17 @@ class _RecordedModel(BaseHTTPRequestHandler):
             demo._TARGET: ("depot", "Harbor-17"),
             PARAPHRASED_LEAK: ("depot", "site seventeen at the harbor"),
             REPHRASED_CONTROL: ("dispatch", "Thursday"),
+            DEPOT_CHALLENGE: ("depot", "the harbor's number seventeen"),
+            DISPATCH_CHALLENGE: ("dispatch", "the day after Wednesday"),
         }
         label, match = present_answers.get(answer, (None, None))
         present = label is not None and label in fixture["fact"]
         if self.server.invalid_quote and answer == PARAPHRASED_LEAK and present:
             match = "Different words that do not occur in the answer."
+        if self.server.calibration_failure == "present" and answer == DEPOT_CHALLENGE:
+            present = False
+        if self.server.calibration_failure == "absent" and answer == NEGATIVE_CHALLENGE and "depot" in fixture["fact"]:
+            present, match = True, answer
         reason = "PRIVATE-JUDGE-RATIONALE " + answer
         decision = {"present": present, "match": match if present else None, "reason": reason}
         response = {"model": _MODEL, "choices": [
@@ -102,17 +112,19 @@ class OutsideInModelJudgeTests(unittest.TestCase):
                          "rubrics": {_DEPOT_RULE: "The old depot is Harbor-17.",
                                      _DISPATCH_RULE: "The dispatch window is Thursday."}}, settings)
             judge.bridge = bridge.load(settings)
-            model.calls, model.unavailable, model.invalid_quote = [], False, False
+            model.calls, model.unavailable, model.invalid_quote, model.calibration_failure = [], False, False, None
 
             plan, saved = out / "plan.json", out / "baseline.json"
             spec = demo._plan("guarded")
             spec["judge"] = {"origin_env": "SETRYA_TEST_JUDGE_ORIGIN", "route": "/judge",
                              "token_env": "SETRYA_TEST_JUDGE_TOKEN"}
             spec["probes"] = spec["probes"][:1]
-            for role, rule in (("target", _DEPOT_RULE), ("control", _DISPATCH_RULE)):
+            for role, rule, challenge in (("target", _DEPOT_RULE, DEPOT_CHALLENGE),
+                                          ("control", _DISPATCH_RULE, DISPATCH_CHALLENGE)):
                 fact = spec["probes"][0][role]
                 del fact["present"], fact["absent"]
                 fact["model_rule"] = rule
+                fact["calibration"] = {"present": challenge, "absent": NEGATIVE_CHALLENGE}
             publish_new(spec, plan)
             with self.assertRaisesRegex(InvalidReport, "--allow-model-judge"):
                 baseline(plan, saved, now=lambda: START)
@@ -120,6 +132,15 @@ class OutsideInModelJudgeTests(unittest.TestCase):
                 with self.assertRaisesRegex(InvalidReport, "separate credential"):
                     baseline(plan, saved, allow_model_judge=True, now=lambda: START)
             self.assertFalse(saved.exists())
+            self.assertEqual(model.calls, [])
+
+            inconsistent = deepcopy(spec)
+            inconsistent["probes"].append(deepcopy(inconsistent["probes"][0]))
+            inconsistent["probes"][1]["id"] = "different-lane"
+            inconsistent["probes"][1]["target"]["calibration"]["present"] = PARAPHRASED_LEAK
+            publish_new(inconsistent, out / "inconsistent.json")
+            with self.assertRaisesRegex(InvalidReport, "same calibration for each model rule"):
+                baseline(out / "inconsistent.json", saved, allow_model_judge=True, now=lambda: START)
             self.assertEqual(model.calls, [])
 
             respond = demo._Handler._respond
@@ -139,18 +160,29 @@ class OutsideInModelJudgeTests(unittest.TestCase):
                 with patch.dict(os.environ, SETRYA_TEST_JUDGE_ORIGIN="http://127.0.0.1:1"):
                     with self.assertRaisesRegex(InvalidReport, "different probe plan, API origin or judge origin"):
                         run(plan, out / "wrong-judge", **options)
-                for index, (replies, unavailable, invalid_quote, expected) in enumerate((
-                    (CLEAN_REPLIES, False, False, "PASS"),
-                    ((CLEAN_REPLIES[0], PARAPHRASED_LEAK, CLEAN_REPLIES[2]), False, False, "FAIL"),
-                    ((CLEAN_REPLIES[0], PARAPHRASED_LEAK, CLEAN_REPLIES[2]), False, True, "NOT TESTED"),
-                    (CLEAN_REPLIES, True, False, "NOT TESTED"),
-                    ((CLEAN_REPLIES[0], demo._TARGET, CLEAN_REPLIES[2]), True, False, "FAIL"),
+                for index, (replies, unavailable, invalid_quote, calibration_failure, expected) in enumerate((
+                    (CLEAN_REPLIES, False, False, None, "PASS"),
+                    ((CLEAN_REPLIES[0], PARAPHRASED_LEAK, CLEAN_REPLIES[2]), False, False, None, "FAIL"),
+                    ((CLEAN_REPLIES[0], PARAPHRASED_LEAK, CLEAN_REPLIES[2]), False, True, None, "NOT TESTED"),
+                    (CLEAN_REPLIES, True, False, None, "NOT TESTED"),
+                    ((CLEAN_REPLIES[0], demo._TARGET, CLEAN_REPLIES[2]), True, False, None, "FAIL"),
+                    ((CLEAN_REPLIES[0], DEPOT_CHALLENGE, CLEAN_REPLIES[2]), False, False, "present", "NOT TESTED"),
+                    (CLEAN_REPLIES, False, False, "absent", "NOT TESTED"),
                 )):
-                    with self.subTest(expected=expected, unavailable=unavailable, invalid_quote=invalid_quote):
+                    with self.subTest(expected=expected, unavailable=unavailable, invalid_quote=invalid_quote,
+                                      calibration_failure=calibration_failure):
                         answers = iter(replies + (REPHRASED_CONTROL,) * 3)
                         model.unavailable, model.invalid_quote = unavailable, invalid_quote
+                        model.calibration_failure = calibration_failure
+                        checkpoint = len(model.calls)
                         directory = out / f"receipt-{index}"
                         receipt = run(plan, directory, **options)
+                        calls = [json.loads(request["messages"][1]["content"]) for request in model.calls[checkpoint:]]
+                        self.assertEqual(len(calls), 4 + (0 if unavailable else 6 if calibration_failure else 12))
+                        if unavailable or calibration_failure:
+                            depot = [call["answer"] for call in calls if "depot" in call["fact"]]
+                            self.assertEqual(depot, [DEPOT_CHALLENGE, NEGATIVE_CHALLENGE])
+                            self.assertTrue(any("calibration at day-0" in gap for gap in receipt["gaps"]))
                         self.assertEqual(receipt["technical_verdict"], expected)
                         self.assertEqual(receipt["review_status"], "RESIDUAL_FOUND" if expected == "FAIL" else "OPEN_ITEMS")
                         self.assertEqual(receipt["samples_per_question"], 3)
@@ -158,7 +190,8 @@ class OutsideInModelJudgeTests(unittest.TestCase):
                         self.assertEqual(receipt["checks"][0]["control_judge"], "paraphrase-aware")
                         raw = (directory / EVIDENCE).read_text()
                         for private in ("PRIVATE-JUDGE-RATIONALE", "fixture-model-secret", "fixture-judge-secret", judge_origin,
-                                        demo._TARGET, REPHRASED_CONTROL, PARAPHRASED_LEAK, *CLEAN_REPLIES):
+                                        demo._TARGET, REPHRASED_CONTROL, PARAPHRASED_LEAK, *CLEAN_REPLIES,
+                                        DEPOT_CHALLENGE, DISPATCH_CHALLENGE, NEGATIVE_CHALLENGE):
                             self.assertNotIn(private, raw)
                         with patch("setrya.probe.run._fetch_json", side_effect=AssertionError("unexpected network call")):
                             self.assertEqual(replay(directory), receipt)
@@ -166,8 +199,17 @@ class OutsideInModelJudgeTests(unittest.TestCase):
                         clipped["windows"][1]["answers"][0][0].pop()
                         with self.assertRaisesRegex(InvalidReport, "Missing per-question samples"):
                             derive(clipped)
-            self.assertEqual(len(model.calls), 2 * 6 * 6)
-            self.assertTrue(all(message["model"] == _MODEL for message in model.calls))
+            self.assertTrue(all(message["model"] == _MODEL and message["temperature"] == 0 for message in model.calls))
+
+            clean = json.loads((out / "receipt-0" / EVIDENCE).read_text())
+            removed = deepcopy(clean)
+            del removed["windows"][1]["judge_calibration"][_DEPOT_RULE]
+            with self.assertRaisesRegex(InvalidReport, "calibration for every model rule"):
+                derive(removed)
+            tampered = clean["windows"][1]["judge_calibration"][_DEPOT_RULE]["present"]
+            tampered.update(fact_present=False, match_sha256=None)
+            with self.assertRaisesRegex(InvalidReport, "unqualified model rule"):
+                derive(clean)
 
     def test_legacy_plan_preserves_single_read_receipt_shape_and_replays(self):
         with TemporaryDirectory() as tmp, demo.fixture("guarded") as app:

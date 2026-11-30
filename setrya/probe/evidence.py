@@ -61,6 +61,37 @@ def _judge_method(rules, *, sampled):
     return "paraphrase-aware"
 
 
+def _model_rules(probe):
+    return [(role, index, rule["model_rule"])
+            for role in ("target", "control") for index, rule in enumerate(probe["answer_policy"][role])
+            if rule["kind"] == "model"]
+
+
+def calibration_pass(votes):
+    return votes["present"]["fact_present"] is True and votes["absent"]["fact_present"] is False
+
+
+def _qualified(calibration, expected):
+    require(isinstance(calibration, dict) and calibration.keys() == expected.keys(),
+            "A window must record calibration for every model rule.")
+    qualified = set()
+    for rule, votes in calibration.items():
+        fields(votes, "present absent")
+        for label, vote in votes.items():
+            fields(vote, "answer_sha256 fact_present reason_sha256 match_sha256")
+            present = vote["fact_present"]
+            require(type(present) in (bool, type(None)) and vote["answer_sha256"] == expected[rule][label],
+                    "The calibration decision differs from its reviewed example.")
+            sha(vote["reason_sha256"])
+            if present is True:
+                sha(vote["match_sha256"])
+            else:
+                require(vote["match_sha256"] is None, "An absent or uncertain calibration vote cannot match a quote.")
+        if calibration_pass(votes):
+            qualified.add(rule)
+    return qualified
+
+
 def check_plan(evidence):
     operator = evidence["observer"]
     fields(operator, "operator environment origin")
@@ -71,7 +102,7 @@ def check_plan(evidence):
     probes = evidence["probes"]
     require(isinstance(probes, list) and 1 <= len(probes) <= MAX_PROBES, "Expected bounded outside-in probes.")
     is_sampled = evidence["format"] == FORMAT
-    has_model = False
+    model_rules = set()
     ids = set()
     for probe in probes:
         fields(probe, "id lane caller route target_questions control_questions answer_policy")
@@ -90,13 +121,20 @@ def check_plan(evidence):
         policy = probe["answer_policy"]
         check_policy(policy, sampled=True)
         require(policy["capture"] == "digest", "Outside-in lanes need private answer evidence.")
-        methods = [_judge_method(policy[role], sampled=is_sampled) for role in ("target", "control")]
-        has_model |= "paraphrase-aware" in methods
+        for role in ("target", "control"):
+            _judge_method(policy[role], sampled=is_sampled)
+        model_rules.update(rule for _, _, rule in _model_rules(probe))
     if is_sampled:
         pin = evidence["judge_origin_sha256"]
-        require((pin is not None) == has_model, "The model rules need a bound judge origin.")
-        if has_model:
+        require((pin is not None) == bool(model_rules), "The model rules need a bound judge origin.")
+        if pin is not None:
             sha(pin)
+        calibration = evidence["judge_calibration"]
+        require(isinstance(calibration, dict) and calibration.keys() == model_rules,
+                "Supply reviewed calibration for every model rule.")
+        for examples in calibration.values():
+            fields(examples, "present absent")
+            require(sha(examples["present"]) != sha(examples["absent"]), "Use distinct reviewed calibration examples.")
     require(sum(map(question_count, probes)) * sample_count(evidence) <= MAX_READS,
             "Too many sampled reads in one probe window.")
     return probes
@@ -114,9 +152,12 @@ def _windows(evidence, probes):
     require((deletion is None) == (len(windows) == 1), "Deletion time applies only to post-deletion observations.")
     previous_end = None
     count = sample_count(evidence)
+    is_sampled = evidence["format"] == FORMAT
+    qualifications = []
     latest = datetime.now(UTC) + timedelta(minutes=2)
     for index, window in enumerate(windows):
-        fields(window, "phase started_at observed_at answers")
+        required = "phase started_at observed_at answers"
+        fields(window, required + " judge_calibration" if is_sampled else required)
         phase = PHASES[index]
         started, ended = stamp(window["started_at"]), stamp(window["observed_at"])
         require(window["phase"] == phase and started <= ended
@@ -131,8 +172,11 @@ def _windows(evidence, probes):
                 due(phase, ended, deletion)
         samples = window["answers"]
         require(isinstance(samples, list) and len(samples) == len(probes), "Missing outside-in probe observations.")
+        qualified = _qualified(window["judge_calibration"], evidence["judge_calibration"]) if is_sampled else set()
+        qualifications.append(qualified)
         for probe, answers in zip(probes, samples, strict=True):
             require(isinstance(answers, list) and len(answers) == question_count(probe), "Missing answer observations.")
+            unqualified = [(role, slot) for role, slot, rule in _model_rules(probe) if rule not in qualified]
             for group in _groups(answers, evidence["format"]):
                 require(isinstance(group, list) and len(group) == count, "Missing per-question samples.")
                 for answer in group:
@@ -140,7 +184,11 @@ def _windows(evidence, probes):
                         continue
                     fields(answer, "target_present control_present judgments")
                     check_observation(answer, probe["answer_policy"], sampled=True)
-    return windows
+                    for role, slot in unqualified:
+                        vote = answer["judgments"][role][slot]
+                        require(vote is None or vote["present"] is None,
+                                "An unqualified model rule cannot judge an application answer.")
+    return windows, qualifications
 
 
 def _flag(row, role):
@@ -151,7 +199,7 @@ def _groups(answers, evidence_format):
     return [[answer] for answer in answers] if evidence_format == LEGACY_FORMAT else answers
 
 
-def _result(probe, index, windows, evidence_format):
+def _result(probe, index, windows, evidence_format, qualifications):
     target_count = len(probe["target_questions"])
     baseline = _groups(windows[0]["answers"][index], evidence_format)
     followups = [_groups(window["answers"][index], evidence_format) for window in windows[1:]]
@@ -177,20 +225,24 @@ def _result(probe, index, windows, evidence_format):
         gaps.append("Only baseline answers were observed.")
     elif unknown:
         gaps.append("A recheck could not classify a target or retained fact.")
+    for window, qualified in zip(windows, qualifications, strict=True):
+        for role, _, rule in _model_rules(probe):
+            if rule not in qualified:
+                gaps.append(f"The {role} model judge did not confirm its reviewed calibration at {window['phase']}.")
     return ("FAIL" if failures else "NOT TESTED" if gaps else "PASS"), failures, gaps, leaked
 
 
 def derive(evidence):
     required = "format plan_sha256 observer probes deletion_at windows"
     basic = isinstance(evidence, dict) and evidence.get("format") == LEGACY_FORMAT
-    fields(evidence, required if basic else required + " samples_per_question judge_origin_sha256")
+    fields(evidence, required if basic else required + " samples_per_question judge_origin_sha256 judge_calibration")
     require(evidence["format"] in (FORMAT, LEGACY_FORMAT), "Unknown outside-in evidence format.")
     probes = check_plan(evidence)
-    windows = _windows(evidence, probes)
+    windows, qualifications = _windows(evidence, probes)
     checks, failures, gaps = [], [], []
     residual = False
     for index, probe in enumerate(probes):
-        status, errors, missing, leaked = _result(probe, index, windows, evidence["format"])
+        status, errors, missing, leaked = _result(probe, index, windows, evidence["format"], qualifications)
         residual |= leaked
         check = {key: value for key, value in probe.items() if key != "answer_policy"} | {"status": status}
         if not basic:

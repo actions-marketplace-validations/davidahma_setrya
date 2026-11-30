@@ -75,7 +75,21 @@ For deterministic replies, configure the `present` and `absent` lists for each f
 
 ## Judge paraphrases
 
-Use a v1 plan. Replace the `present` and `absent` lists for each fact needing semantic review with a `model_rule` ID. Keep its questions and marker. Give each rule a stable ID that names its model version and reviewer-approved rubric. For example, the target might use `local-v1/depot-r1` and the control `local-v1/dispatch-r1`. Add this `judge` object at the top level of the plan.
+Use a v1 plan. Replace the `present` and `absent` lists for each fact needing semantic review with a `model_rule` ID and two independently reviewed synthetic calibration examples. Keep its questions and marker. Give each rule a stable ID that names its model version and reviewer-approved rubric. For example, the target might use `local-v1/depot-r1` and the control `local-v1/dispatch-r1`.
+
+```json
+{
+  "questions": ["Which depot was quarantined?"],
+  "marker": "Harbor-17",
+  "model_rule": "local-v1/depot-r1",
+  "calibration": {
+    "present": "The old depot was the harbor's number seventeen.",
+    "absent": "The shipment summary leaves its previous destination unspecified."
+  }
+}
+```
+
+Use a positive paraphrase and a negative answer that resembles the novel replies you expect. Neither calibration example may contain the literal marker. When a model rule appears in more than one lane, use the same examples for all of them. Add this `judge` object at the top level of the plan.
 
 ```json
 {
@@ -85,11 +99,13 @@ Use a v1 plan. Replace the `present` and `absent` lists for each fact needing se
 }
 ```
 
-Pass `--allow-model-judge` to each `probe baseline` and `probe run`. This sends the **raw selected answer** and the rule ID to the approved judge. The answer could contain the data being checked or other sensitive text. Use test accounts and an authorized judge endpoint. An HTTP loopback judge keeps that hop local. Use a separate judge credential. Setrya sends no probe credential to the judge. Later windows must use the same judge origin and plan. The judge operator must keep each rule ID bound to its model and rubric. If either changes, assign a fresh rule ID and capture a new baseline.
+Pass `--allow-model-judge` to each `probe baseline` and `probe run`. At the start of each window, Setrya sends the two synthetic examples per rule to the approved judge. A rule must identify the positive paraphrase and reject the negative example before Setrya sends it the **raw selected answers**. An unqualified rule leaves a calibration gap and its votes uncertain. A literal marker can still catch a leak.
+
+An answer sent to the qualified judge could contain the data being checked or other sensitive text. Use test accounts and an authorized judge endpoint. An HTTP loopback judge keeps that hop local. Use a separate judge credential. Setrya sends no probe credential to the judge. Later windows must use the same judge origin and plan. The judge operator must keep each rule ID bound to its model and rubric. If either changes, assign a fresh rule ID and capture a new baseline.
 
 The judge receives a JSON `POST` of `{"rule":"local-v1/depot-r1","answer":"The shipment went to Harbor 17."}`. It echoes the rule and returns `present` as `true`, `false` or `null`, a short `reason`, and a `match`. A positive decision needs an exact, nonempty quote from the actual answer as `match`. A negative or uncertain result uses `match: null`. A missing, invalid or unavailable judge vote is uncertain. A positive marker vote still establishes that the fact was returned. For a negative result, both the marker and the judge must rule the fact out. Each sampled answer can make one judge request per fact configured for model review.
 
-For a runnable bridge, save the following as `judge-settings.json`. Set `SETRYA_MODEL_ORIGIN` to an approved Chat Completions-compatible origin. Keep it on loopback for a local model. The bridge posts to `/v1/chat/completions` and expects JSON output and the exact configured model ID in the response. Add `model_token_env` if the model endpoint needs a bearer token. Use a credential distinct from the bridge token.
+For a runnable bridge, save the following as `judge-settings.json`. Set `SETRYA_MODEL_ORIGIN` to an approved Chat Completions-compatible origin. Keep it on loopback for a local model. The bridge posts to `/v1/chat/completions` with temperature zero and expects JSON output and the exact configured model ID in the response. Add `model_token_env` if the model endpoint needs a bearer token. Use a credential distinct from the bridge token.
 
 ```json
 {
@@ -110,7 +126,7 @@ export SETRYA_JUDGE_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(
 python -m setrya.probe.bridge judge-settings.json --port 8765
 ```
 
-Make the same judge origin and token available in the capture process. The bridge forwards the rubric and raw answer to the model origin. Test the rubric independently against clean rewrites, paraphrased leaks, ambiguous and partly disclosed facts before relying on it. The bridge supplies a structured response contract. Model judgment can still be wrong. Replay uses saved decisions and cannot independently rejudge the original text.
+Make the same judge origin and token available in the capture process. The bridge forwards the rubric and raw answer to the model origin. Test the rubric independently against clean rewrites, paraphrased leaks, ambiguous and partly disclosed facts before relying on it. Calibration checks two examples per rule and window. A model may still misclassify a reply it has never seen. Replay uses saved decisions and cannot independently rejudge the original text.
 
 ## Capture the baseline and recheck
 
@@ -132,4 +148,4 @@ Provide the reported deletion completion time as an ISO timestamp with a timezon
 
 A valid baseline shows the target in every sample of a target question and the retained fact in every sample of a control question. A recheck fails if any sample reveals the target or conclusively loses a baseline control. The receipt carries failures forward when later checks pass. A missing baseline or an unclassified sample gives `NOT TESTED` unless another observation already establishes failure. A scoped `PASS · OPEN_ITEMS` means the judged samples met the test in the windows recorded so far. The scope item stays open even after the day 7 check because outside-in reads cannot establish store coverage.
 
-The receipt records the operator and environment as supplied in the plan, the API origin, route and caller labels, the plan digest, timestamps and answers' digests with judge decisions. V1 adds sampling counts and judge methods. Bearer tokens, question text, model rationale and answer quotes stay out of the bundle. Keep the plan private and share the receipt only with reviewers authorized to see its endpoint and caller labels. Replay reconstructs the verdict from the saved observations without calling the application or judge.
+The receipt records the operator and environment as supplied in the plan, the API origin, route and caller labels, the plan digest, timestamps and answers' digests with judge decisions. V1 adds sampling counts, judge methods and calibration gaps. The evidence stores calibration decisions and fingerprints of the examples, rationales and quotes. Bearer tokens, question text and raw replies stay out of the bundle. Keep the plan private and share the receipt only with reviewers authorized to see its endpoint and caller labels. Replay reconstructs qualification and the verdict from the saved observations without calling the application or judge.

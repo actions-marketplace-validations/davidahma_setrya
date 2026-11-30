@@ -25,7 +25,7 @@ setrya replay workspace/guarded   # PASS: the job checked its sources first
 
 A customer's support note is deleted while a handoff job is still running. In the broken app, the job writes the note back and two teammates can read it again. The guarded job checks its source revisions before writing. In both, the teammates can still read the team's launch date. [Connect your app](https://github.com/davidahma/setrya/blob/v1.20.0/docs/github-action.md#switch-from-the-sample-to-your-app) · [Test an HTTP app on any runtime](https://github.com/davidahma/setrya/blob/v1.20.0/docs/http-cases.md) · [Fix a write-back](https://github.com/davidahma/setrya/blob/v1.20.0/docs/fix-write-back.md)
 
-Use outside-in probes to catch erased facts that the application still returns. A pass for free-form AI replies needs a paraphrase-aware judge. The probe repeats questions for the same reader accounts on day 0, day 1, and day 7. [Outside-in probe kit](https://github.com/davidahma/setrya/blob/v1.20.0/docs/outside-in.md)
+Use outside-in probes to catch erased facts that the application still returns. A pass for free-form AI replies needs a calibrated paraphrase-aware judge. The probe repeats questions for the same reader accounts on day 0, day 1, and day 7. [Outside-in probe kit](https://github.com/davidahma/setrya/blob/v1.20.0/docs/outside-in.md)
 
 ## 3. Hand over the receipt
 

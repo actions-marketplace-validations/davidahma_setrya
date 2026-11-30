@@ -1,5 +1,5 @@
 """Run explicitly configured outside-in answer requests with a small JSON adapter."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
 from http.client import HTTPException
@@ -21,7 +21,7 @@ from setrya.receipt_format import RECEIPT
 from . import PROFILE
 from .evidence import (
     DEFAULT_SAMPLES, FORMAT, LANES, LEGACY_FORMAT, MAX_PROBES, MAX_QUESTIONS, PHASES,
-    check_plan, checked_origin, derive, due, label, sample_count,
+    calibration_pass, check_plan, checked_origin, derive, due, label, sample_count,
 )
 
 
@@ -47,14 +47,16 @@ def _hash(value):
 
 def _fact(value, judge):
     model = isinstance(value, dict) and "model_rule" in value
-    profiles.fields(value, "questions marker model_rule" if model else "questions marker present absent")
+    profiles.fields(value, "questions marker model_rule calibration" if model else "questions marker present absent")
     questions = strings(value["questions"], "outside-in questions", maximum=MAX_QUESTIONS)
     marker = value["marker"]
     require(isinstance(marker, str) and 0 < len(marker) <= 1024, "Use a bounded fact marker.")
     if model:
         require(judge is not None, "Supply a judge service for each model rule.")
         rule = value["model_rule"]
-        return questions, (Marker(marker), ModelJudge(rule, lambda text: judge(rule, text), paraphrase_aware=True))
+        evaluator = ModelJudge(rule, lambda text: judge(rule, text), paraphrase_aware=True)
+        judge.add_calibration(rule, value["calibration"], marker)
+        return questions, (Marker(marker), evaluator)
     present, absent = (strings(value[key], f"reviewed {key} replies") for key in ("present", "absent"))
     require(all(marker not in reply for reply in absent), "Keep the marker out of every reviewed negative reply.")
     return questions, (Marker(marker), ReviewedAnswers(present, absent))
@@ -170,9 +172,10 @@ def load(path, *, allow_model_judge=False):
                 "probes": [probe.record for probe in probes], "deletion_at": None, "windows": []}
     if sampled:
         evidence.update(samples_per_question=plan.get("samples_per_question", DEFAULT_SAMPLES),
-                        judge_origin_sha256=_hash(judge.origin) if judge is not None else None)
+                        judge_origin_sha256=_hash(judge.origin) if judge is not None else None,
+                        judge_calibration=judge.calibration_digests() if judge is not None else {})
     check_plan(evidence)
-    return evidence, probes
+    return evidence, probes, judge
 
 
 def _path(value, segments):
@@ -224,9 +227,41 @@ def _json_post(url, payload, token):
 class _JudgeService:
     origin: str
     route: str
-    token: str | None
+    token: str | None = field(repr=False)
+    examples: dict = field(default_factory=dict, init=False, repr=False)
+    qualified: set = field(default_factory=set, init=False)
+
+    def add_calibration(self, rule, examples, marker):
+        profiles.fields(examples, "present absent")
+        require(all(isinstance(text, str) and text.strip() and len(text.encode("utf-8")) <= 4096
+                    and marker.casefold() not in text.casefold() for text in examples.values())
+                and examples["present"].strip().casefold() != examples["absent"].strip().casefold(),
+                "Supply distinct reviewed calibration examples without the literal marker.")
+        require(self.examples.setdefault(rule, examples) == examples, "Reuse the same calibration for each model rule.")
+
+    def calibration_digests(self):
+        return {rule: {key: _hash(text) for key, text in examples.items()} for rule, examples in self.examples.items()}
+
+    def calibrate(self):
+        self.qualified.clear()
+        results = {}
+        for rule, examples in self.examples.items():
+            votes = {}
+            for key, text in examples.items():
+                vote = self._evaluate(rule, text)
+                votes[key] = {"answer_sha256": _hash(text), "fact_present": vote.present, "reason_sha256": _hash(vote.reason),
+                              "match_sha256": _hash(vote.match) if vote.match is not None else None}
+            results[rule] = votes
+            if calibration_pass(votes):
+                self.qualified.add(rule)
+        return results
 
     def __call__(self, rule, text):
+        if rule not in self.qualified:
+            return ModelDecision(None, "The judge did not confirm its reviewed calibration for this window.")
+        return self._evaluate(rule, text)
+
+    def _evaluate(self, rule, text):
         opener = build_opener(ProxyHandler({}), NoRedirect())
         request = _json_post(self.origin + self.route, {"rule": rule, "answer": text}, self.token)
         try:
@@ -291,11 +326,14 @@ def _now():
     return datetime.now(UTC)
 
 
-def _read_window(current, probes, phase, now):
+def _read_window(current, probes, judge, phase, now):
     started = now()
     deletion = _stamp(current["deletion_at"]) if phase != "baseline" else None
     if deletion is not None:
         due(phase, started, deletion)
+    calibration = judge.calibrate() if judge is not None else {}
+    if judge is not None and deletion is not None:
+        due(phase, now(), deletion)
     # No redirects, environment proxies, arbitrary headers or network-supplied credentials.
     opener = build_opener(ProxyHandler({}), NoRedirect())
     endpoint = current["observer"]["origin"]
@@ -307,8 +345,10 @@ def _read_window(current, probes, phase, now):
                    for sample in range(count)] for index, question in enumerate(probe.target + probe.control)]
         answers.append(groups if current["format"] == FORMAT else [group[0] for group in groups])
     ended = now()
-    current["windows"].append({"phase": phase, "started_at": started.isoformat(),
-                               "observed_at": ended.isoformat(), "answers": answers})
+    window = {"phase": phase, "started_at": started.isoformat(), "observed_at": ended.isoformat(), "answers": answers}
+    if current["format"] == FORMAT:
+        window["judge_calibration"] = calibration
+    current["windows"].append(window)
     return derive(current)
 
 
@@ -316,8 +356,8 @@ def baseline(path, output, *, allow_model_judge=False, now=_now):
     output = Path(output)
     require(not output.exists() and not output.is_symlink(), "Output already exists. Choose a new output path.")
     output.parent.mkdir(parents=True, exist_ok=True)
-    current, probes = load(path, allow_model_judge=allow_model_judge)
-    result = _read_window(current, probes, "baseline", now)
+    current, probes, judge = load(path, allow_model_judge=allow_model_judge)
+    result = _read_window(current, probes, judge, "baseline", now)
     publish_new(current, output)
     return result
 
@@ -325,7 +365,7 @@ def baseline(path, output, *, allow_model_judge=False, now=_now):
 def run(path, output, *, day, baseline_path=None, prior=None, deletion_at=None, allow_model_judge=False, now=_now):
     phase = f"day-{day}"
     require(phase in PHASES[1:], "Choose recheck day 0, 1 or 7.")
-    current, probes = load(path, allow_model_judge=allow_model_judge)
+    current, probes, judge = load(path, allow_model_judge=allow_model_judge)
     if day == 0:
         require(baseline_path is not None and prior is None and deletion_at is not None,
                 "Day 0 needs --baseline and --deletion-at.")
@@ -345,7 +385,7 @@ def run(path, output, *, day, baseline_path=None, prior=None, deletion_at=None, 
     derive(previous)
     require(PHASES[len(previous["windows"]):][:1] == (phase,), "Use the immediately preceding observation window.")
     require(all(current.get(key) == previous.get(key) for key in (
-        "format", "plan_sha256", "observer", "probes", "samples_per_question", "judge_origin_sha256")),
+        "format", "plan_sha256", "observer", "probes", "samples_per_question", "judge_origin_sha256", "judge_calibration")),
         "The previous observation uses a different probe plan, API origin or judge origin.")
     current["windows"] = previous["windows"]
     current["deletion_at"] = (_stamp(deletion_at).isoformat() if day == 0 else previous["deletion_at"])
@@ -353,5 +393,5 @@ def run(path, output, *, day, baseline_path=None, prior=None, deletion_at=None, 
     require(profiles.stamp(current["windows"][0]["observed_at"]) < _stamp(current["deletion_at"]),
             "The baseline must finish before the reported deletion.")
     with profiles.new_bundle(output) as folder:
-        _read_window(current, probes, phase, now)
+        _read_window(current, probes, judge, phase, now)
         return profiles.issue(PROFILE, current, folder)
