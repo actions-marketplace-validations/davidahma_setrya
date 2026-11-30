@@ -16,6 +16,7 @@ def command(args):
     for action in (first, followup):
         action.add_argument("plan", type=Path, help="trusted JSON probe plan")
         action.add_argument("--output", type=Path, required=True, help="fresh output path")
+        action.add_argument("--allow-model-judge", action="store_true", help="allow sending raw answers to the configured judge")
     followup.add_argument("--day", choices=(0, 1, 7), type=int, required=True)
     followup.add_argument("--baseline", type=Path, help="saved baseline for day 0")
     followup.add_argument("--deletion-at", help="reported deletion time, including timezone, for day 0")
@@ -24,7 +25,7 @@ def command(args):
     example.add_argument("--output", type=Path, default=Path("outside-in"), help="fresh output directory")
     options = parser.parse_args(args)
     if options.command == "baseline":
-        result = baseline(options.plan, options.output)
+        result = baseline(options.plan, options.output, allow_model_judge=options.allow_model_judge)
         print(f"Outside-in baseline saved to {options.output}.")
         if missing := [gap for gap in result["gaps"] if gap.endswith("at baseline.")]:
             for gap in missing:
@@ -34,7 +35,7 @@ def command(args):
         return 0
     if options.command == "run":
         return report(run(options.plan, options.output, day=options.day, baseline_path=options.baseline,
-                          prior=options.prior, deletion_at=options.deletion_at))
+                          prior=options.prior, deletion_at=options.deletion_at, allow_model_judge=options.allow_model_judge))
     from .demo import demo
 
     for variant, receipt in demo(options.output).items():

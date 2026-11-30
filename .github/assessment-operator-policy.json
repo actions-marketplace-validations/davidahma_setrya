@@ -1,0 +1,7 @@
+{
+  "format": "setrya.assessment-operator-policy.v1",
+  "operator": "Setrya",
+  "environment": "synthetic-github-actions",
+  "scope": "synthetic",
+  "workflow_ref": "davidahma/setrya/.github/workflows/independent-assessment.yml@refs/heads/main"
+}

@@ -144,14 +144,18 @@ def _check_scope(kind, row):
     return None
 
 
-def _receipt(path, commit, *, detailed=False, expected_deployment=None, setrya_operator=False):
+def _external_probe(execution, profile):
+    return execution is not None and execution.get("scope") == "customer" and profile == "outside-in"
+
+
+def _receipt(path, commit, *, detailed=False, expected_deployment=None, operator_execution=None, operator_policy=None):
     require(path.is_dir() and not path.is_symlink(), "Supply a receipt directory.")
     name = bundle_manifest(path)
     require(name in ("erasure-receipt.json", "case-result.json"), "Expected an erasure or discovery receipt.")
     raw = snapshot(path / name, MAX_BUNDLE_FILE_BYTES)
     result = replay_bytes(path, raw)
-    if setrya_operator:
-        operator.require_current_ci_receipt(result)
+    if operator_execution is not None and not _external_probe(operator_execution, result.get("profile")):
+        operator.require_current_ci_receipt(result, policy=operator_policy, execution=operator_execution)
     if expected_deployment is not None and result.get("profile") != "outside-in":
         _check_deployment(result, expected_deployment)
     verdict, review = result.get("technical_verdict"), result.get("review_status")
@@ -176,8 +180,8 @@ def _receipt(path, commit, *, detailed=False, expected_deployment=None, setrya_o
         observer = result["observer"]
         row["execution"] = {"operator": observer["operator"], "environment": observer["environment"],
                             "basis": "declared"}
-    elif setrya_operator:
-        row["execution"] = operator.execution_for_ci()
+    elif operator_execution is not None:
+        row["execution"] = operator_execution
     assumptions = [{"provider": item["store"], "setting": setting, "owner": item.get("owner"),
                     "due": item.get("follow_up")} for item in result.get("open_items", ())
                    if (setting := retention_setting(item)) is not None and retention_label(setting)]
@@ -218,16 +222,22 @@ def _attribution_text(value):
 
 
 def _execution(value):
-    fields(value, "operator environment basis")
+    fields(value, "operator environment basis", ("scope", "ci"))
     _attribution_text(value["operator"])
     _attribution_text(value["environment"])
     require(value["basis"] in ("declared", "setrya-ci"), "Unknown assessment operator basis.")
+    if value["basis"] == "setrya-ci":
+        operator.validate_execution(value)
+    else:
+        require("scope" not in value and "ci" not in value, "Declared execution cannot claim operator workflow evidence.")
 
 
 def _execution_text(value, *, embedded=False):
     label = f"{value['operator']} in {value['environment']}"
     if value["basis"] == "declared":
         return label + " (declared)"
+    if "scope" in value:
+        label += f" · {value['scope']} assessment"
     return label + (" (verify the original assessment for workflow proof)" if embedded else " (verified workflow)")
 
 
@@ -259,9 +269,13 @@ def _validate(result):
     execution = result.get("execution")
     if execution is not None:
         _execution(execution)
+        if execution["basis"] == "setrya-ci":
+            require(result["signature_type"] == "sigstore-bundle", "Operator workflow evidence requires a keyless signature.")
+            require(execution.get("scope") != "customer" or detailed, "Supply a client label for a customer assessment.")
     fields(result["files"], SUMMARY)
     _hash(result["files"][SUMMARY])
     names = set()
+    operator_receipts = 0
     repositories = _listed(result["repositories"], 32, "repositories")
     require(repositories, "Supply at least one repository.")
     for repo in repositories:
@@ -300,7 +314,13 @@ def _validate(result):
                 if receipt["execution"]["basis"] == "setrya-ci":
                     require(receipt["execution"] == execution, "Receipt operator differs from assessment operator.")
             if execution is not None and execution["basis"] == "setrya-ci":
-                require(receipt.get("execution") == execution, "Setrya assessment contains unattributed evidence.")
+                if _external_probe(execution, receipt["profile"]):
+                    require(receipt.get("execution", {}).get("basis") == "declared"
+                            and receipt["commit_binding"] == "unbound",
+                            "Attribute separately supplied outside-in observations to their declared observer.")
+                else:
+                    require(receipt.get("execution") == execution, "Setrya assessment contains unattributed evidence.")
+                    operator_receipts += 1
             for assumption in _listed(receipt.get("assumptions", []), 640, "provider assumptions"):
                 fields(assumption, "provider setting owner due")
                 _attribution_text(assumption["provider"])
@@ -319,6 +339,8 @@ def _validate(result):
                 require(not receipt["details"]["open_items"] or receipt["review"] != "READY_FOR_REVIEW",
                         "Assessment follow-ups conflict with its review status.")
                 deployment = receipt["details"]["deployment"]
+                require(not _external_probe(execution, receipt["profile"]) or deployment is None,
+                        "Outside-in observations keep their own API scope.")
                 require(deployment is None or deployment["status"] == "verified" or receipt["verdict"] != "PASS",
                         "An unverified deployment cannot produce a passing assessment observation.")
             require(receipt["verdict"] in _VERDICTS and receipt["review"] in _REVIEWS
@@ -333,7 +355,7 @@ def _validate(result):
             require(identity not in receipt_digests, "Duplicate receipt evidence digest.")
             receipt_digests.add(identity)
     if execution is not None and execution["basis"] == "setrya-ci":
-        require(any(repo["receipts"] for repo in repositories), "Setrya assessment requires replayed evidence.")
+        require(operator_receipts, "Setrya assessment requires replayed evidence from the operator workflow.")
 
 
 def _summary(result):
@@ -386,16 +408,26 @@ def _summary(result):
     return ("\n".join(lines) + "\n").encode()
 
 
-def build(plan, output, *, key=None, expected_deployment=None, setrya_operator=False):
+def build(plan, output, *, key=None, expected_deployment=None, setrya_operator=False, operator_policy=None,
+          publish_to_transparency_log=False):
     plan = Path(plan)
     source = decode(snapshot(plan, MAX_JSON_BYTES))
     fields(source, "format repositories", ("client", "execution"))
     require(source["format"] == PLAN, "Expected a Setrya assessment input file.")
     client = _label(source["client"]) if "client" in source else None
     execution = None
+    require(operator_policy is None or setrya_operator, "Use --setrya-operator with an approved operator policy.")
+    policy = operator.resolve_operator_policy(operator_policy)
+    customer = policy is not None and policy.scope == "customer"
+    require(not publish_to_transparency_log or policy is not None,
+            "The operator log opt-in requires --operator-policy.")
     if setrya_operator:
         require(key is None and "execution" not in source, "Setrya operator signing uses the designated keyless workflow.")
-        execution = operator.execution_for_ci()
+        if customer:
+            require(client is not None, "Supply a client label for a customer assessment.")
+        require(policy in (None, operator.PUBLIC_SYNTHETIC_POLICY) or publish_to_transparency_log,
+                "An operator signature records public metadata. Use --publish-to-transparency-log to opt in.")
+        execution = operator.execution_for_ci(policy)
     elif "execution" in source:
         fields(source["execution"], "operator environment")
         execution = {**source["execution"], "basis": "declared"}
@@ -413,7 +445,8 @@ def build(plan, output, *, key=None, expected_deployment=None, setrya_operator=F
         repos.append({"name": name, "commit": commit,
                       "checks": [_check(_source(plan.parent, path), commit, detailed=client is not None) for path in checks],
                       "receipts": [_receipt(_source(plan.parent, path), commit, detailed=client is not None,
-                                            expected_deployment=expected_deployment, setrya_operator=setrya_operator)
+                                            expected_deployment=expected_deployment, operator_execution=execution if setrya_operator else None,
+                                            operator_policy=policy)
                                    for path in receipts]})
     require(repos, "Supply at least one repository.")
     if expected_deployment is not None:
@@ -439,12 +472,14 @@ def build(plan, output, *, key=None, expected_deployment=None, setrya_operator=F
 
 
 def read_signed(directory, *, key=None, identity=None, issuer=None, trusted_root=None, expected_deployment=None,
-                setrya_operator=False):
+                setrya_operator=False, operator_policy=None):
     directory = Path(directory)
     require(directory.is_dir() and not directory.is_symlink(), "Supply an assessment directory.")
+    require(operator_policy is None or setrya_operator, "Use --setrya-operator with an approved operator policy.")
+    policy = operator.resolve_operator_policy(operator_policy, assessment_directory=directory)
     if setrya_operator:
         require(not any((key, identity, issuer)), "Setrya operator verification uses its designated workflow identity.")
-        trust = operator.assessment_trust(trusted_root)
+        trust = operator.assessment_trust(trusted_root, operator_policy=policy)
         identity, issuer = trust["identity"], trust["issuer"]
     require(not key or not any((identity, issuer, trusted_root)), "Choose one signer policy.")
     require(key or (identity and issuer and trusted_root), "Supply independently trusted signer information.")
@@ -457,7 +492,7 @@ def read_signed(directory, *, key=None, identity=None, issuer=None, trusted_root
     require(manifest["signature_type"] == ("cosign-detached" if key else "sigstore-bundle"),
             "Unsupported assessment signer policy.")
     operator.require_verified_execution(manifest.get("execution"), signature, key=key, identity=identity, issuer=issuer,
-                                        setrya_operator=setrya_operator)
+                                        setrya_operator=setrya_operator, policy=policy)
     summary = snapshot(directory / SUMMARY, MAX_JSON_BYTES)
     require(manifest["files"] == {SUMMARY: _digest(summary)} and summary == _summary(manifest),
             "Summary differs from the signed assessment.")
@@ -479,6 +514,8 @@ def command(argv):
     issue.add_argument("--key", type=Path, help="local Cosign signing key (default: Sigstore keyless)")
     issue.add_argument("--expect-deployment", type=Path)
     issue.add_argument("--setrya-operator", action="store_true")
+    issue.add_argument("--operator-policy", type=Path, help="approved local policy for the operator workflow")
+    issue.add_argument("--publish-to-transparency-log", action="store_true", help="opt in to publishing signature metadata to the public log")
     inspect = sub.add_parser("verify", help="verify the signer and summary")
     inspect.add_argument("directory", type=Path)
     inspect.add_argument("--key", type=Path)
@@ -487,6 +524,7 @@ def command(argv):
     inspect.add_argument("--trusted-root", type=Path)
     inspect.add_argument("--expect-deployment", type=Path)
     inspect.add_argument("--setrya-operator", action="store_true")
+    inspect.add_argument("--operator-policy", type=Path, help="independently provisioned operator workflow policy")
     from .assessment_comparison import add_commands, dispatch
 
     add_commands(sub)
@@ -499,9 +537,11 @@ def command(argv):
 
         expected = read_pin(args.expect_deployment)
     if args.operation == "build":
-        build(args.plan, args.output, key=args.key, expected_deployment=expected, setrya_operator=args.setrya_operator)
+        build(args.plan, args.output, key=args.key, expected_deployment=expected, setrya_operator=args.setrya_operator,
+              operator_policy=args.operator_policy, publish_to_transparency_log=args.publish_to_transparency_log)
         print(f"Signed assessment saved in {args.output}")
     else:
         print(verify(args.directory, key=args.key, identity=args.identity, issuer=args.issuer,
-                     trusted_root=args.trusted_root, expected_deployment=expected, setrya_operator=args.setrya_operator), end="")
+                     trusted_root=args.trusted_root, expected_deployment=expected, setrya_operator=args.setrya_operator,
+                     operator_policy=args.operator_policy), end="")
     return 0

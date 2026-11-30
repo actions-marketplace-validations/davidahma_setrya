@@ -16,4 +16,21 @@ Setrya 1.x reads supported historical receipts under the rules that issued them.
 
 The deletion receipt exchange is a draft over the v3 receipts. Its manifest can evolve until an outside issuer and reviewer validate the contract. The compatibility policy for the original receipts still applies. [Draft v1 exchange](receipt-exchange.md)
 
+## Integrating a ticket runner or reviewer
+
+`setrya.workspace_api` is the supported Python boundary for Workspace integrations starting with 1.20. Its documented call signatures and result fields remain compatible within the 1.x series. Use imports from this module for integration code. Internal `casework`, `operator`, and signer modules can evolve behind it.
+
+| API | Result or effect |
+| --- | --- |
+| `observe_deletion(frame=…, request=…, journal=…, inventory_file=…, output=…)` | Writes a read-only observed-deletion bundle and returns the receipt dictionary. |
+| `replay(directory)` | Returns the recomputed receipt dictionary. Observed-deletion reports include `profile`, `scope`, `request_id`, `observed_at`, `technical_verdict`, `review_status` and `open_items`. |
+| `sign_observed_receipt(directory, output, key=…)` | Replays and signs the exact observed-deletion receipt with a detached key. The explicit `keyless=True` option requires a transparency proof and publishes signing metadata. |
+| `verify_receipt_signature(raw, signature, key=…)` | Authenticates the exact byte sequences. Supply `identity`, `issuer` and a trusted root path instead of a key to require an authenticated Sigstore inclusion proof. Replay is a separate step. |
+| `verify_assessment(directory, …)` | Returns `(manifest, sha256, signer)` after checking the signature, associated summary and requested deployment. The signer dictionary has `key_sha256` for a detached key or `identity` and `issuer` for a verified certificate. |
+| `read_deployment_pin(path)` | Reads a reviewer-provided deployment record for `expected_deployment`. `None` means no pin. |
+| `publish_new_bytes(raw, path, max_bytes=…)` | Writes a complete output without replacing an existing path and returns its SHA-256 digest. |
+| `retention_label(setting)` | Renders a recorded provider retention setting for reviewers. |
+
+For `verify_assessment`, select an independently trusted `key`, a complete `identity`, `issuer` and `trusted_root` policy, or `setrya_operator=True` with a `trusted_root`. Pass the reviewer's own `operator_policy` file path to select a specific Setrya operator workflow. The manifest includes `issued_at`, `setrya_version` and `repositories` with the recorded checks and receipt results. `client` and `execution` are optional. Repository names, commits, check results, receipt digests, verdicts, review status, profile and detailed observations can be read from the signed manifest. Consumers should allow additive fields. Invalid evidence raises the exported `InvalidReport` exception.
+
 The Macie importer and classification mapping are experimental. SDK integrations follow the dependency bounds and capabilities in the integration guide. Application callbacks, CLI prose, sample record IDs and third-party service APIs can change. Use exit codes and the documented receipt fields for automation. [Integration coverage](harnesses.md) · [Changelog](../CHANGELOG.md)

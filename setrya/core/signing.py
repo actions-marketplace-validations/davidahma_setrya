@@ -51,12 +51,16 @@ def add_commands(commands, *, local_keys=False, aliases=False, scope=True):
             command.add_argument("--trusted-root", required=not local_keys, type=Path, help="independently provisioned Sigstore root JSON")
 
 
-def _cosign(command):
+def _cosign(command, *, quiet_timeout=None):
     try:
-        subprocess.run(command, check=True)
+        if quiet_timeout is None:
+            subprocess.run(command, check=True)
+        else:
+            subprocess.run(command, check=True, timeout=quiet_timeout, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except FileNotFoundError:
         raise InvalidReport("Install Cosign 3 to sign or verify receipt signatures.") from None
-    except subprocess.CalledProcessError:
+    except subprocess.SubprocessError:
         raise InvalidReport("Check the receipt, bundle, trust root and Cosign result.") from None
 
 
@@ -75,7 +79,7 @@ def require_transparency_entry(signature):
     require(has_proof, "Expected a Sigstore bundle with a transparency log inclusion proof.")
 
 
-def sign_bytes(raw, output, *, key=None, require_logged=False):
+def sign_bytes(raw, output, *, key=None, require_logged=False, quiet_timeout=None):
     """Publish a signature for a caller-owned snapshot of the exact signed bytes."""
     require(not os.path.lexists(output), "Choose a new output path for the signature bundle.")
     require(not (key and require_logged), "A logged signature requires keyless signing.")
@@ -88,17 +92,21 @@ def sign_bytes(raw, output, *, key=None, require_logged=False):
         bundle = snapshot.with_name("sigstore.json")
         if key is not None:
             # Cosign 3 uses a detached signature for the existing --key contract.
-            _cosign(["cosign", "sign-blob", "--yes", "--key", str(key.resolve()), "--tlog-upload=false",
-                     "--use-signing-config=false", "--new-bundle-format=false",
-                     "--output-signature", str(bundle), str(snapshot)])
+            command = ["cosign", "sign-blob", "--yes", "--key", str(key.resolve()), "--tlog-upload=false",
+                       "--use-signing-config=false", "--new-bundle-format=false",
+                       "--output-signature", str(bundle), str(snapshot)]
         else:
-            _cosign(["cosign", "sign-blob", "--yes", "--bundle", str(bundle), str(snapshot)])
+            command = ["cosign", "sign-blob", "--yes", "--bundle", str(bundle), str(snapshot)]
+        if quiet_timeout is None:
+            _cosign(command)
+        else:
+            _cosign(command, quiet_timeout=quiet_timeout)
         if require_logged:
             require_transparency_entry(read_regular_bytes(bundle, "signature bundle", MAX_SIGSTORE_BYTES))
         os.link(bundle, output)
 
 
-def verify_bytes(raw, signature, *, key=None, identity=None, issuer=None, trusted_root=None):
+def verify_bytes(raw, signature, *, key=None, identity=None, issuer=None, trusted_root=None, quiet_timeout=None):
     """Verify exact snapshots with independently supplied signer trust."""
     require(not key or not any((identity, issuer, trusted_root)), "Choose one signer policy.")
     require(key or (identity and issuer and trusted_root), "Both an exact signer identity and issuer are required.")
@@ -117,7 +125,10 @@ def verify_bytes(raw, signature, *, key=None, identity=None, issuer=None, truste
             root.write_bytes(trusted_root)
             command = ["cosign", "verify-blob", "--bundle", str(bundle), "--trusted-root", str(root), "--insecure-ignore-tlog=false",
                        "--certificate-identity", identity, "--certificate-oidc-issuer", issuer, str(snapshot)]
-        _cosign(command)
+        if quiet_timeout is None:
+            _cosign(command)
+        else:
+            _cosign(command, quiet_timeout=quiet_timeout)
 
 
 def run(args, *, validate, receipt_limit=MAX_BUNDLE_FILE_BYTES, signature_limit=MAX_SIGSTORE_BYTES):

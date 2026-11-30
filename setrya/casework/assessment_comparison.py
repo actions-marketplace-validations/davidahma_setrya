@@ -233,9 +233,10 @@ def _validate(result):
         sha(digest)
 
 
-def compare(previous, candidate, *, client, approved_sha256, output, key=None, trust, expected_deployment=None):
+def compare(previous, candidate, *, client, approved_sha256, output, key=None, trust, previous_trust=None,
+            expected_deployment=None):
     sha(approved_sha256)
-    old, old_digest, _ = assessment.read_signed(previous, **trust)
+    old, old_digest, _ = assessment.read_signed(previous, **(trust if previous_trust is None else previous_trust))
     require(old_digest == approved_sha256, "Previous assessment differs from the independently approved digest.")
     new, new_digest, _ = assessment.read_signed(candidate, **trust, expected_deployment=expected_deployment)
     result = {"format": FORMAT, "client": client, "issued_at": datetime.now(UTC).isoformat(),
@@ -287,6 +288,11 @@ def add_commands(sub):
     compare_parser.add_argument("--output", required=True, type=Path)
     compare_parser.add_argument("--sign-key", type=Path)
     compare_parser.add_argument("--expect-deployment", type=Path)
+    compare_parser.add_argument("--setrya-operator", action="store_true")
+    compare_parser.add_argument("--operator-policy", type=Path, help="approved candidate operator policy")
+    previous = compare_parser.add_mutually_exclusive_group()
+    previous.add_argument("--previous-operator-policy", type=Path, help="different approved policy for the previous assessment")
+    previous.add_argument("--legacy-previous-operator", action="store_true", help="verify the previous assessment under the historical synthetic identity")
     verify_parser = sub.add_parser("verify-comparison", help="verify a signed comparison and both attachments")
     verify_parser.add_argument("directory", type=Path)
     for parser in (compare_parser, verify_parser):
@@ -301,12 +307,21 @@ def dispatch(args):
     if args.operation == "verify-comparison":
         answer = verify(args.directory, **trust)
     else:
+        custom_previous = args.previous_operator_policy is not None or args.legacy_previous_operator
+        require(args.setrya_operator or not (args.operator_policy or custom_previous),
+                "Operator policies require --setrya-operator.")
+        previous_trust = None
+        if args.setrya_operator:
+            trust.update(setrya_operator=True, operator_policy=args.operator_policy)
+            if custom_previous:
+                previous_trust = {**trust, "operator_policy": args.previous_operator_policy}
         expected = None
         if args.expect_deployment is not None:
             from setrya.core.deployment import read_pin
 
             expected = read_pin(args.expect_deployment)
         answer = compare(args.previous, args.candidate, client=args.client, approved_sha256=args.approved_sha256,
-                         output=args.output, key=args.sign_key, trust=trust, expected_deployment=expected)
+                         output=args.output, key=args.sign_key, trust=trust, previous_trust=previous_trust,
+                         expected_deployment=expected)
     print(answer, end="")
     return 0

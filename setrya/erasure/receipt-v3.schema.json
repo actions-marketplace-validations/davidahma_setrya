@@ -44,6 +44,7 @@
         "plan_sha256": { "$ref": "#/$defs/sha256" },
         "deletion_at": { "type": "string", "format": "date-time" },
         "observed_at": { "type": "string", "format": "date-time" },
+        "samples_per_question": { "type": "integer", "minimum": 1, "maximum": 8 },
         "windows": {
           "type": "array",
           "minItems": 2,
@@ -71,6 +72,8 @@
               "caller": { "$ref": "#/$defs/id", "maxLength": 80 },
               "route": { "type": "string", "pattern": "^/" },
               "status": { "enum": [ "PASS", "FAIL", "NOT TESTED" ] },
+              "target_judge": { "enum": [ "reviewed-answers", "paraphrase-aware" ] },
+              "control_judge": { "enum": [ "reviewed-answers", "paraphrase-aware" ] },
               "target_questions": { "$ref": "#/$defs/outsideInQuestions" },
               "control_questions": { "$ref": "#/$defs/outsideInQuestions" }
             },
@@ -102,6 +105,13 @@
       },
       "required": [ "format", "version", "scope", "profile", "observer", "plan_sha256", "deletion_at", "observed_at",
                     "windows", "checks", "failures", "gaps", "open_items", "technical_verdict", "review_status", "evidence" ],
+      "if": { "required": [ "samples_per_question" ] },
+      "then": { "properties": { "checks": { "items": { "required": [ "target_judge", "control_judge" ] } } } },
+      "else": {
+        "properties": { "checks": { "items": { "not": { "anyOf": [
+          { "required": [ "target_judge" ] }, { "required": [ "control_judge" ] }
+        ] } } } }
+      },
       "additionalProperties": false
     },
     "outsideInQuestions": {

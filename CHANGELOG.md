@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.0
+
+- Sample outside-in answers repeatedly and use an optional paraphrase-aware judge. Preserve one-read v0 evidence and keep uncertain answers inconclusive.
+- Support separately trusted GitHub workflow identities for independent assessments, with explicit consent to publish transparency metadata for custom workflows. Retain historical synthetic verification.
+- Document the stable Workspace integration API. Clarify the release cadence and keep the existing 1.x compatibility and support dates.
+
+This release ships early to support private-by-default ticket verification and to distinguish reworded answers from missing evidence.
+
 ## 1.19.0
 
 - Probe what an application still returns after deletion through its JSON API. Record the positive baseline and retained control, then replay day 0, 1, and 7 observations offline.
