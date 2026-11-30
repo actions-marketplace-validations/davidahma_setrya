@@ -7,7 +7,7 @@ import {webcrypto} from "node:crypto";
 
 const {positionals, values} = parseArgs({
   allowPositionals: true, options: {vectors: {type: "string"}, signed: {type: "string"}, root: {type: "string"},
-    operator: {type: "string"}}
+    operator: {type: "string"}, "operator-policy": {type: "string"}}
 });
 const [verifier, output] = positionals;
 assert.equal(positionals.length, 2, "Pass the rendered HTML and detached assessment fixture directory.");
@@ -36,6 +36,23 @@ const filesAt = async directory => Promise.all((await readdir(directory)).map(na
 const adjust = (files, name, map) => Promise.all(files.map(async input => input.name === name
   ? simulatedFile(name, await map(await input.arrayBuffer())) : input));
 const key = await file(join(output, "synthetic-issuer.pub"));
+const companyPolicy = {format: "setrya.assessment-operator-policy.v1", operator: "Setrya",
+  environment: "customer-test", scope: "customer", workflow_ref: "example-company/private/.github/workflows/assess.yml@refs/heads/main"};
+const companyExecution = {operator: companyPolicy.operator, environment: companyPolicy.environment, scope: companyPolicy.scope,
+  basis: "setrya-ci", ci: {workflow_ref: companyPolicy.workflow_ref, workflow_sha: "a".repeat(40), run_id: "10", run_attempt: "2"}};
+const companyAssessment = {format: "setrya.assessment.v2", client: "example", execution: companyExecution,
+  repositories: [{receipts: [{execution: companyExecution}, {profile: "outside-in", commit_binding: "unbound",
+    details: {deployment: null}, execution: {operator: "customer", environment: "deployed", basis: "declared"}}]}]};
+const policyFile = value => simulatedFile("operator.json", Buffer.from(JSON.stringify(value)));
+const keyless = {kind: "sigstore-bundle"};
+assert.equal((await scope.assessmentSigner(companyAssessment, keyless, policyFile(companyPolicy))).identity,
+  "https://github.com/" + companyPolicy.workflow_ref);
+await assert.rejects(scope.assessmentSigner(companyAssessment, keyless, policyFile({...companyPolicy, scope: "synthetic"})),
+  {code: "WRONG_SIGNER"});
+await assert.rejects(scope.assessmentSigner({...companyAssessment, client: null}, keyless, policyFile(companyPolicy)),
+  {code: "WRONG_SIGNER"});
+await assert.rejects(scope.assessmentSigner({...companyAssessment, repositories: [{receipts: [{}]}]}, keyless, policyFile(companyPolicy)),
+  {code: "WRONG_SIGNER"});
 const detached = [["assessment", "## support"], ["exchange", "PASS · OPEN_ITEMS"]];
 if ((await readdir(output)).includes("approved")) detached.push(["approved", "## support"]);
 
@@ -114,20 +131,29 @@ if (values.operator) {
     identity: "https://github.com/davidahma/setrya/.github/workflows/independent-assessment.yml@refs/heads/main",
     issuer: "https://token.actions.githubusercontent.com"};
   const signed = await filesAt(values.operator);
-  const verified = await scope.verifyBundle(signed, undefined, {policy});
-  assert.ok(verified.detail.includes("Setrya in synthetic-github-actions (verified workflow)"));
-  await assert.rejects(scope.verifyBundle(signed, undefined, {policy: {...policy, identity: policy.identity + "-wrong"}}),
+  const operatorPolicy = values["operator-policy"] ? await file(values["operator-policy"]) : undefined;
+  const policyOptions = {policy, operatorPolicy};
+  const verified = await scope.verifyBundle(signed, undefined, policyOptions);
+  assert.ok(verified.detail.includes("Setrya in synthetic-github-actions"));
+  await assert.rejects(scope.verifyBundle(signed, undefined, {...policyOptions, policy: {...policy, identity: policy.identity + "-wrong"}}),
     {code: "WRONG_SIGNER"});
   const missing = await adjust(signed, "assessment.sig", bytes => {
     const bundle = JSON.parse(bytes);
     delete bundle.verificationMaterial.tlogEntries[0].inclusionProof;
     return Buffer.from(JSON.stringify(bundle));
   });
-  await assert.rejects(scope.verifyBundle(missing, undefined, {policy}), {code: "WRONG_SIGNER"});
+  await assert.rejects(scope.verifyBundle(missing, undefined, policyOptions), {code: "WRONG_SIGNER"});
+  if (operatorPolicy) {
+    await assert.rejects(scope.verifyBundle(signed, undefined, {policy}), {code: "WRONG_SIGNER"});
+    const conflicting = JSON.parse(await operatorPolicy.arrayBuffer());
+    conflicting.environment = "different-environment";
+    await assert.rejects(scope.verifyBundle(signed, undefined, {policy,
+      operatorPolicy: simulatedFile("policy.json", Buffer.from(JSON.stringify(conflicting)))}), {code: "WRONG_SIGNER"});
+  }
   console.log("Verified the Setrya operator assessment and rejected a missing inclusion proof and wrong signer.");
 }
 
-for (const id of ["bundle", "key", "policy", "ticket", "frame", "deployment", "commit", "identity", "issuer", "trust"]) {
+for (const id of ["bundle", "key", "policy", "ticket", "frame", "deployment", "commit", "identity", "issuer", "trust", "operator-policy"]) {
   elementsFor("result").textContent = "Verified";
   elementsFor("detail").textContent = "Old result";
   elementsFor("checks").textContent = "Previous checks";

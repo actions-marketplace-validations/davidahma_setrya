@@ -17,9 +17,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.13'
-      - run: python -m pip install setrya==1.19.0
+      - run: python -m pip install setrya==1.20.0
       - id: scan
-        uses: davidahma/setrya@2e6d7f6001f8ae91f74ce61ff649fc393895d80f # 1.19.0
+        uses: davidahma/setrya@7f0428770e2e1cc25d57a4890834a04826cbbd8a # 1.20.0
         with:
           operation: copy-scan
           base: ${{ github.event.pull_request.base.sha }}
@@ -41,7 +41,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: davidahma/setrya@2e6d7f6001f8ae91f74ce61ff649fc393895d80f # 1.19.0
+      - uses: davidahma/setrya@7f0428770e2e1cc25d57a4890834a04826cbbd8a # 1.20.0
         with:
           operation: copy-comment
           token: ${{ github.token }}

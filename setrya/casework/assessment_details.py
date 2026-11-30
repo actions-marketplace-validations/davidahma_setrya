@@ -56,6 +56,10 @@ def details(receipt, path):
         result["gaps"] = list(gaps)
     if profile == "outside-in":
         result["windows"] = [{"phase": row["phase"], "observed_at": row["observed_at"]} for row in receipt["windows"]]
+        if "samples_per_question" in receipt:
+            result["probe_sampling"] = {"samples_per_question": receipt["samples_per_question"], "judges": sorted({
+                row[role] for row in receipt["checks"] for role in ("target_judge", "control_judge")
+            })}
     return result
 
 
@@ -97,7 +101,7 @@ def _rows(value, limit):
 
 
 def validate_details(value):
-    fields(value, "observed failures residual open_items customer_summary deployment", ("gaps", "windows"))
+    fields(value, "observed failures residual open_items customer_summary deployment", ("gaps", "windows", "probe_sampling"))
     require(type(value["residual"]) is bool, "Invalid comparison residual state.")
     surfaces = _rows(value["observed"], 2048)
     query_widths = set()
@@ -136,6 +140,13 @@ def validate_details(value):
             moment = stamp(row["observed_at"])
             require(row["phase"] == expected and (prior is None or prior <= moment), "Invalid outside-in observation order.")
             prior = moment
+    if "probe_sampling" in value:
+        sampling = value["probe_sampling"]
+        fields(sampling, "samples_per_question judges")
+        samples, judges = sampling["samples_per_question"], sampling["judges"]
+        require("windows" in value and type(samples) is int and 1 <= samples <= 8 and judges in (
+            ["paraphrase-aware"], ["reviewed-answers"], ["paraphrase-aware", "reviewed-answers"],
+        ), "Invalid outside-in answer sampling or judgment coverage.")
     for row in _rows(value["open_items"], 640):
         fields(row, "surface kind owner due", ("assumption",))
         _text(row["surface"], 1024)

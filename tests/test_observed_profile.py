@@ -56,6 +56,34 @@ follow_up="2020-01-02"
     def follow(self, source, name, **kwargs):
         return recheck(self.p/source, output=self.p/name, journal=self.journal, inventory_file=self.mapping, **kwargs)
 
+    def test_workspace_contract_replays_and_signs_exact_bytes_with_detached_key(self):
+        from setrya import workspace_api
+
+        folder = self.p / "workspace"
+        result = workspace_api.observe_deletion(frame=self.frame, request="N-42", journal=self.journal,
+                                                inventory_file=self.mapping, output=folder)
+        self.assertEqual(workspace_api.replay(folder), result)
+        signature = folder / "receipt.sig"
+        key = self.p / "runner.key"
+        key.touch()
+        key.chmod(0o600)
+        with patch("setrya.core.signing._cosign") as cosign:
+            with self.assertRaisesRegex(workspace_api.InvalidReport, "explicitly opt in"):
+                workspace_api.sign_observed_receipt(folder, signature)
+            cosign.assert_not_called()
+
+            def record(command, *, quiet_timeout):
+                self.assertEqual(quiet_timeout, 30)
+                self.assertEqual(Path(command[-1]).read_bytes(), (folder / "erasure-receipt.json").read_bytes())
+                self.assertIn("--tlog-upload=false", command)
+                self.assertIn("--use-signing-config=false", command)
+                Path(command[command.index("--output-signature") + 1]).write_bytes(b"test detached signature")
+
+            cosign.side_effect = record
+            workspace_api.sign_observed_receipt(folder, signature, key=key)
+            cosign.assert_called_once()
+        self.assertEqual(signature.read_bytes(), b"test detached signature")
+
     def test_issue_and_exchange_require_sequential_observer_snapshots(self):
         from setrya.casework import exchange
         from setrya.casework.profiles import EVIDENCE, OBSERVED, issue

@@ -61,6 +61,19 @@ class AssessmentTests(unittest.TestCase):
         with self.assertRaisesRegex(InvalidReport, "Summary differs"):
             assessment.verify(output, key=self.key)
 
+    def test_comparison_cli_can_verify_the_approved_assessment_with_its_original_policy(self):
+        with patch.object(assessment_comparison, "compare", return_value="verified") as compare:
+            result = assessment.command([
+                "compare", "approved", "candidate", "--client", "support", "--approved-sha256", "a" * 64,
+                "--output", str(self.root / "comparison"), "--setrya-operator", "--operator-policy", "candidate.json",
+                "--legacy-previous-operator", "--trusted-root", "trusted-root.json",
+            ])
+        self.assertEqual(result, 0)
+        policies = compare.call_args.kwargs
+        self.assertEqual(policies["trust"]["operator_policy"], Path("candidate.json"))
+        self.assertIsNone(policies["previous_trust"]["operator_policy"])
+        self.assertTrue(policies["previous_trust"]["setrya_operator"])
+
     def test_mismatched_coverage_candidate_is_rejected_before_signing(self):
         self.review["candidate_commit"] = "3" * 40
         self.check.write_text(json.dumps(self.review))

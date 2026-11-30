@@ -151,7 +151,8 @@ class RunPrTests(unittest.TestCase):
     def test_timeout_or_missing_base_still_runs_candidate(self):
         for mode, native_exit in (("slow", None), ("missing", 5)):
             with self.subTest(mode=mode):
-                self.assertEqual(self.check(mode, timeout=1), 2)
+                # Allow the candidate's Python worker to start on shared CI runners.
+                self.assertEqual(self.check(mode, timeout=5), 2)
                 metadata = json.loads((self.out / "run-pr.json").read_bytes())
                 self.assertEqual(metadata["base"]["test_exit"], native_exit)
                 self.assertIsNone(metadata["base"]["report_sha256"])
