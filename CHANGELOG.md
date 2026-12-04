@@ -5,6 +5,7 @@
 - Publish a draft, vendor-neutral memory deletion test specification with questionnaire wording and explicit rules for missing observations.
 - Run a three-lane synthetic workspace case across source notes, a summary, an answer cache, two authenticated HTTP readers, and a held worker. Download the signed assessment and verify the reviewer packet offline.
 - Publish fixture-backed examples of stale summaries, late cache fills, and stale retry payloads.
+- Refresh both OpenDesk trial service images to pick up the OpenSSL 4.0.4 packages.
 
 ## 1.20.0
 
