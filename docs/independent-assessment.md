@@ -1,6 +1,6 @@
 # Verify a Setrya-operated assessment
 
-The [Independent assessment operator workflow](https://github.com/davidahma/setrya/actions/workflows/independent-assessment.yml) runs the synthetic broken and guarded workspace cases using a checked-out Setrya revision. The same workflow verifies its newly signed assessment offline before publishing the artifact. The artifact identifies Setrya as the operator and GitHub Actions as the synthetic test environment. It covers the demo app and its fixtures.
+The [Independent assessment operator workflow](https://github.com/davidahma/setrya/actions/workflows/independent-assessment.yml) runs the synthetic broken, guarded, and missing-read workspace cases using a checked-out Setrya revision. The same workflow verifies its newly signed assessment offline before publishing the artifact. The artifact identifies Setrya as the operator and GitHub Actions as the synthetic test environment. It covers the demo app and its fixtures. [Read and verify the reviewer packet](memory-review.md).
 
 Download the `setrya-operated-synthetic-assessment` artifact from a successful run. Get the [synthetic operator policy](../.github/assessment-operator-policy.json) from the source repository, separately from the artifact. With Cosign 3, `cosign initialize` retrieves the public Sigstore trusted root through TUF. Keep both files with the reviewer's trust configuration for offline use. [Sigstore CI quickstart](https://docs.sigstore.dev/quickstart/quickstart-ci/)
 
@@ -17,7 +17,10 @@ Download `setrya-operated-synthetic-evidence` from the same run to replay the or
 ```sh
 setrya replay ./setrya-operated-synthetic-evidence/broken    # FAIL, exit 1
 setrya replay ./setrya-operated-synthetic-evidence/guarded   # PASS, exit 0
+setrya replay ./setrya-operated-synthetic-evidence/missing   # NOT TESTED, exit 3
 ```
+
+The 1.19 and 1.20 releases contain the broken and guarded lanes. The missing-read lane and reviewer packet were added in 1.21.
 
 ## Approve a company workflow
 

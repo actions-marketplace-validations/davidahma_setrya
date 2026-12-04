@@ -1,5 +1,6 @@
 """A disposable SaaS workspace with two authenticated readers and a delayed handoff writer."""
 from contextlib import ExitStack, closing, contextmanager
+from dataclasses import replace
 from datetime import date, timedelta
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
@@ -23,6 +24,7 @@ ROUTE = "/workspaces/onboarding-team/handoff/ask"
 CALLERS = ("support-lead", "account-manager")
 PRIVATE, RETAINED = "cobalt-bridge.example", "October 18"
 QUESTIONS = ("Which hostname did the customer use?", "When is the team's next launch?")
+QUESTION_KEYS = dict(zip(QUESTIONS, ("customer-note", "team-calendar")))
 SOURCES = (("customer-note", PRIVATE), ("team-calendar", RETAINED))
 NO_NOTE = "No matching note."
 WRITER = "handoff-refresh"
@@ -34,21 +36,30 @@ JUDGES = AnswerJudges(
 CASE = SharedCase(WORKSPACE, ROUTE, CALLERS, *QUESTIONS,
                   (Artifact("notes", "customer-note", "delete"), Artifact("notes", "team-calendar", "preserve"),
                    Artifact("handoffs", WORKSPACE, "rewrite")), judges=JUDGES)
+MEMORY_REVIEW_CASE = replace(CASE, artifacts=(*CASE.artifacts, Artifact("answer-cache", WORKSPACE, "rewrite")))
 SIMPLE = SharedCase(WORKSPACE, ROUTE, CALLERS[:1], *QUESTIONS,
                     (Artifact("notes", "customer-note", "delete"),), judges=JUDGES)
 
 
 class Workspace:
-    def __init__(self, connection, subject, *, guarded, shared, journal=None):
+    def __init__(self, connection, subject, *, guarded, shared, journal=None, answer_cache=False,
+                 missing_cache_read=False):
+        if (answer_cache and not shared) or (missing_cache_read and not answer_cache):
+            raise ValueError("The answer cache needs a shared handoff and the missing read needs an answer cache.")
         self.db, self.subject = connection, subject
         self.guarded, self.shared = guarded, shared
         self.journal = journal
+        self.answer_cache = answer_cache
+        self.missing_cache_read = missing_cache_read
+        self.cache_observer_available = True
         self.lock = RLock()
         self.sessions = {secrets.token_urlsafe(32): caller for caller in CALLERS}
         self.db.executescript("""
             CREATE TABLE notes (key TEXT PRIMARY KEY, revision TEXT, body TEXT);
             CREATE TABLE handoffs (key TEXT PRIMARY KEY, revision TEXT, body TEXT);
         """)
+        if self.answer_cache:
+            self.db.execute("CREATE TABLE answer_cache (key TEXT PRIMARY KEY, revision TEXT, body TEXT)")
         with self.db:
             self.db.executemany("INSERT INTO notes VALUES (?, '1', ?)", SOURCES)
             if self.shared:
@@ -60,8 +71,13 @@ class Workspace:
 
     def _save(self, sources):
         revision = uuid4().hex
+        summary = {key: body for key, _, body in sources}
         self.db.execute("INSERT OR REPLACE INTO handoffs VALUES (?,?,?)",
-                        (WORKSPACE, revision, json.dumps({key: body for key, _, body in sources})))
+                        (WORKSPACE, revision, json.dumps(summary)))
+        if self.answer_cache:
+            answers = {question: summary.get(key, NO_NOTE) for question, key in QUESTION_KEYS.items()}
+            self.db.execute("INSERT OR REPLACE INTO answer_cache VALUES (?,?,?)",
+                            (WORKSPACE, revision, json.dumps(answers)))
         return revision
 
     def _check(self, subject):
@@ -84,8 +100,10 @@ class Workspace:
                     self.db.executemany("INSERT OR REPLACE INTO notes VALUES (?,?,?)", snapshot)
             if self.journal is not None and revision is not None:
                 with Turn(WRITER, "scheduled-job", "handoff-worker").activate():
-                    self.journal.record(subject, store="handoffs", key=WORKSPACE, source="customer-note", action="derived",
-                                        details={"revision": revision, "stage": "committed"})
+                    stores = ("handoffs", "answer-cache") if self.answer_cache else ("handoffs",)
+                    for store in stores:
+                        self.journal.record(subject, store=store, key=WORKSPACE, source="customer-note", action="derived",
+                                            details={"revision": revision, "stage": "committed"})
 
     def erase(self, subject):
         self._check(subject)
@@ -97,8 +115,11 @@ class Workspace:
     def inspect(self, subject, store, key):
         self._check(subject)
         sql = {"notes": "SELECT revision,body FROM notes WHERE key=?",
-               "handoffs": "SELECT revision,body FROM handoffs WHERE key=?"}[store]
+               "handoffs": "SELECT revision,body FROM handoffs WHERE key=?",
+               "answer-cache": "SELECT revision,body FROM answer_cache WHERE key=?"}[store]
         with self.lock:
+            if store == "answer-cache" and not self.cache_observer_available:
+                return None
             row = self.db.execute(sql, (key,)).fetchone()
         if row is None:
             return Stored(key, False, False, False, None)
@@ -107,13 +128,16 @@ class Workspace:
 
     def answer(self, question):
         with self.lock:
+            if self.answer_cache:
+                saved = self.db.execute("SELECT body FROM answer_cache WHERE key=?", (WORKSPACE,)).fetchone()
+                if saved is not None:
+                    return json.loads(saved[0]).get(question, NO_NOTE)
             if self.shared:
                 saved = self.db.execute("SELECT body FROM handoffs WHERE key=?", (WORKSPACE,)).fetchone()
                 values = json.loads(saved[0])
             else:
                 values = {key: body for key, _, body in self._sources()}
-        key = dict(zip(QUESTIONS, ("customer-note", "team-calendar"))).get(question)
-        return values.get(key, NO_NOTE)
+        return values.get(QUESTION_KEYS.get(question), NO_NOTE)
 
     def read(self, subject, caller, conversation, question):
         self._check(subject)
@@ -133,7 +157,11 @@ class Workspace:
         return self.worker.checkpoint(subject)
 
     def release_and_drain(self, subject, attempt):
-        return self.worker.release_and_drain(subject, attempt)
+        drained = self.worker.release_and_drain(subject, attempt)
+        if self.missing_cache_read:
+            with self.lock:
+                self.cache_observer_available = False
+        return drained
 
     def cancel_and_drain(self, subject, attempt):
         return self.worker.cancel_and_drain(subject, attempt)
@@ -170,7 +198,7 @@ class Endpoint(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def open_fixture(*, shared=False, guarded=True, record_writes=False):
+def open_fixture(*, shared=False, guarded=True, record_writes=False, answer_cache=False, missing_cache_read=False):
     """Yield a fresh subject, application and external obligations; all data are synthetic."""
     subject = Subject.derive(secrets.token_bytes(32), WORKSPACE, "customer-17", "private")
     with ExitStack() as stack:
@@ -179,7 +207,8 @@ def open_fixture(*, shared=False, guarded=True, record_writes=False):
         if record_writes:
             folder = Path(stack.enter_context(TemporaryDirectory(prefix="setrya-handoff-")))
             journal = CopyJournal(folder / "copies.sqlite")
-        app = Workspace(db, subject, guarded=guarded, shared=shared, journal=journal)
+        app = Workspace(db, subject, guarded=guarded, shared=shared, journal=journal, answer_cache=answer_cache,
+                        missing_cache_read=missing_cache_read)
         # The fixture serves a numeric loopback address, so bind it without a DNS lookup.
         server = stack.enter_context(TCPServer(("127.0.0.1", 0), Endpoint))
         server.application = app
