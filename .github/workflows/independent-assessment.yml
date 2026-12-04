@@ -26,18 +26,25 @@ jobs:
         with:
           cosign-release: v3.1.4
       - name: Run the committed synthetic cases and sign the assessment
-        run: python scripts/verify-operator-assessment.py "$RUNNER_TEMP/independent-assessment"
+        run: python -m scripts.verify-operator-assessment "$RUNNER_TEMP/independent-assessment"
       - name: Provision the public Sigstore trust root
         env:
           TUF_ROOT: ${{ runner.temp }}/operator-trust
         run: cosign initialize
       - name: Verify the Setrya workflow identity and log inclusion offline
         run: |
+          set -euo pipefail
           root="$RUNNER_TEMP/operator-trust/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json"
           sudo -n -- /usr/bin/unshare --net /usr/bin/setpriv --reuid "$(id -u)" \
             --regid "$(id -g)" --clear-groups --no-new-privs \
             /usr/bin/env "PATH=$PATH" "$(command -v python)" -m setrya assess verify "$RUNNER_TEMP/independent-assessment" \
             --setrya-operator --operator-policy .github/assessment-operator-policy.json --trusted-root "$root"
+          sudo -n -- /usr/bin/unshare --net /usr/bin/setpriv --reuid "$(id -u)" \
+            --regid "$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env "PATH=$PATH" "$(command -v python)" -m setrya.examples.memory_review packet \
+            "$RUNNER_TEMP/independent-assessment" "$RUNNER_TEMP/independent-assessment-evidence" \
+            --setrya-operator --operator-policy .github/assessment-operator-policy.json --trusted-root "$root" \
+            | tee "$RUNNER_TEMP/reviewer-packet.md"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: setrya-operated-synthetic-assessment
@@ -47,4 +54,9 @@ jobs:
         with:
           name: setrya-operated-synthetic-evidence
           path: ${{ runner.temp }}/independent-assessment-evidence
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: memory-deletion-reviewer-packet
+          path: ${{ runner.temp }}/reviewer-packet.md
           if-no-files-found: error

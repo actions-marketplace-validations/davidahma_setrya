@@ -51,7 +51,7 @@ def _start(command, args):
     parser.add_argument("--output", type=Path, help="fresh output directory")
     if is_demo:
         parser.add_argument("example", choices=("workspace", "analyst", "memory-files", "branches", "northline",
-                                               "northline-source", "legal-hold"), nargs="?",
+                                               "northline-source", "legal-hold", "memory-review"), nargs="?",
                             help="person example (default: workspace)")
         parser.add_argument("--mode", type=evidence_mode, choices=CLI_MODES, help="person drill mode (default: write-back)")
     else:
@@ -78,6 +78,11 @@ def _start(command, args):
         else:
             from .discovery.northline import demo
         return demo(opts.output or Path(opts.example))
+    if is_demo and opts.example == "memory-review":
+        if opts.scope != "person" or opts.mode not in (None, "late-write"):
+            raise InputError("The memory review demo exercises a held writer during person erasure.")
+        from .examples.memory_review import demo
+        return demo(opts.output or Path("memory-review"))
     if is_demo and opts.example == "branches":
         if opts.scope != "person" or opts.mode is not None:
             raise InputError("The branch demo supplies its own fork and restore schedule.")

@@ -60,7 +60,7 @@ The command accepts Cosign public-key or keyless trust. It uses the same indepen
 
 ## Verify without installing tools
 
-Download the [offline verifier](https://github.com/davidahma/setrya/releases/download/v1.20.0/setrya-verify-offline.html) independently of the sender and open it in a browser. Select all files from one assessment or draft receipt exchange.
+Download the [offline verifier](https://github.com/davidahma/setrya/releases/download/v1.21.0/setrya-verify-offline.html) independently of the sender and open it in a browser. Select all files from one assessment or draft receipt exchange.
 
 - For detached signatures, select the trusted Cosign P-256 PEM public key from your organization's approved channel. Confirm the displayed key fingerprint against your trust record.
 - For keyless signatures, select an independently provisioned Sigstore trust root and enter the exact expected certificate identity and OIDC issuer. For a custom assessment workflow, select the independently approved operator policy JSON and the trust root. The page checks the signing certificate, operator scope, and transparency-log proof.

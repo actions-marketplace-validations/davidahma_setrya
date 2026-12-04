@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0
+
+- Publish a draft, vendor-neutral memory deletion test specification with questionnaire wording and explicit rules for missing observations.
+- Run a three-lane synthetic workspace case across source notes, a summary, an answer cache, two authenticated HTTP readers, and a held worker. Download the signed assessment and verify the reviewer packet offline.
+- Publish fixture-backed examples of stale summaries, late cache fills, and stale retry payloads.
+
 ## 1.20.0
 
 - Sample outside-in answers repeatedly and use an optional paraphrase-aware judge. Each window checks that the judge recognizes a reviewed paraphrase and rejects a clean example before sending it application answers. Preserve one-read v0 evidence and keep uncertain answers inconclusive.

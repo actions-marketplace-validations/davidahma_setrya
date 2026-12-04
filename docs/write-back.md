@@ -6,6 +6,8 @@ Setrya holds a deferred writer after it captures its inputs. It runs the app's d
 
 ## Five ways the data can come back
 
+The [memory deletion failure patterns](memory-deletion-patterns.md) pair three of these cases with runnable fixtures, repairs, and replay commands.
+
 | Cause | What to test | Existing evidence |
 | --- | --- | --- |
 | A held worker | Pause a summary or handoff job after it reads the source. Delete the source and release the job. Reopen the same handoff as the same callers. | [Workspace demo](../README.md#2-catch-a-write-back) · [Northline trial](northline.md) |
