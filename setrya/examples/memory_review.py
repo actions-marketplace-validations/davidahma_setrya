@@ -73,7 +73,7 @@ def _stage(evidence, phase):
         target, control = targets[caller], controls[caller]
         if True in target:
             rows.append(_fact(True, next(iter(control))) if len(control) == 1 and None not in control
-                        else "Erased fact observed; control unclear")
+                        else "Erased fact observed, control unclear")
         elif target == {False} and len(control) == 1:
             rows.append(_fact(False, next(iter(control))))
         else:
@@ -157,7 +157,7 @@ def packet(assessment, evidence_dir, **trust):
 
 **Scope** · Setrya {manifest['setrya_version']} · {commit_label} `{repo['commit']}`.
 Two authenticated callers on `{workspace.ROUTE}`, with three samples per question in each stage.
-Observation completed (UTC): {dates}. This case measures one deletion and one held writer.
+Observation completion times in UTC were {dates}. Each lane measures one deletion and one held writer.
 
 | Surface | Before deletion | Before writer release | Broken after drain | Guarded after drain | Missing after drain |
 | --- | --- | --- | --- | --- | --- |
@@ -176,7 +176,7 @@ or the trusted detached signer key. A detached key check verifies the signature
 without transparency-log evidence. The verification command authenticates
 the signed assessment, matches the three receipt digests, replays their evidence,
 and regenerates this document. The browser verifies the assessment signature and
-summary; replay uses the CLI.
+summary. Use the CLI to replay the evidence.
 
 Assessment SHA-256 `{digest}`.
 """

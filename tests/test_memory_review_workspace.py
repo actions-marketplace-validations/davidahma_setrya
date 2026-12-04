@@ -68,7 +68,7 @@ class MemoryReviewWorkspace(unittest.TestCase):
         support_control["target_present"] = True
         self.assertEqual(_stage(evidence, "final")[-2:], ["Both", "Control only"])
         support_control["control_present"] = None
-        self.assertEqual(_stage(evidence, "final")[-2], "Erased fact observed; control unclear")
+        self.assertEqual(_stage(evidence, "final")[-2], "Erased fact observed, control unclear")
 
     def test_authenticated_endpoint_serves_cached_answers_before_a_handoff_fallback(self):
         with open_fixture(shared=True, answer_cache=True) as (subject, app, _):
