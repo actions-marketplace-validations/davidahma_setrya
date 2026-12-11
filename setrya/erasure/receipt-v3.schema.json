@@ -20,9 +20,107 @@
     },
     { "$ref": "#/$defs/branchLineage" },
     { "$ref": "#/$defs/cryptoErasure" },
-    { "$ref": "#/$defs/vendorConformance" }
+    { "$ref": "#/$defs/vendorConformance" },
+    { "$ref": "#/$defs/outsideIn" }
   ],
   "$defs": {
+    "outsideIn": {
+      "type": "object",
+      "properties": {
+        "format": { "const": "setrya.erasure.receipt.v3" },
+        "version": { "const": 3 },
+        "profile": { "const": "outside-in" },
+        "scope": { "const": "person" },
+        "observer": {
+          "type": "object",
+          "properties": {
+            "operator": { "$ref": "#/$defs/id", "maxLength": 80 },
+            "environment": { "$ref": "#/$defs/id", "maxLength": 80 },
+            "origin": { "type": "string", "format": "uri", "maxLength": 270 }
+          },
+          "required": [ "operator", "environment", "origin" ],
+          "additionalProperties": false
+        },
+        "plan_sha256": { "$ref": "#/$defs/sha256" },
+        "deletion_at": { "type": "string", "format": "date-time" },
+        "observed_at": { "type": "string", "format": "date-time" },
+        "samples_per_question": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "windows": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "properties": {
+              "phase": { "enum": [ "baseline", "day-0", "day-1", "day-7" ] },
+              "started_at": { "type": "string", "format": "date-time" },
+              "observed_at": { "type": "string", "format": "date-time" }
+            },
+            "required": [ "phase", "started_at", "observed_at" ],
+            "additionalProperties": false
+          }
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "$ref": "#/$defs/id", "maxLength": 80 },
+              "lane": { "enum": [ "direct", "summarized", "fresh-chat", "teammate", "memory-page", "memory-export", "search" ] },
+              "caller": { "$ref": "#/$defs/id", "maxLength": 80 },
+              "route": { "type": "string", "pattern": "^/" },
+              "status": { "enum": [ "PASS", "FAIL", "NOT TESTED" ] },
+              "target_judge": { "enum": [ "reviewed-answers", "paraphrase-aware" ] },
+              "control_judge": { "enum": [ "reviewed-answers", "paraphrase-aware" ] },
+              "target_questions": { "$ref": "#/$defs/outsideInQuestions" },
+              "control_questions": { "$ref": "#/$defs/outsideInQuestions" }
+            },
+            "required": [ "id", "lane", "caller", "route", "status", "target_questions", "control_questions" ],
+            "additionalProperties": false
+          }
+        },
+        "failures": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "gaps": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "open_items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "store": { "enum": [ "outside-in-scope", "day-1", "day-7" ] },
+              "kind": { "const": "coverage" },
+              "evidence": { "enum": [ "answer-observations-only", "observation-window-pending" ] },
+              "follow_up": { "type": "string", "format": "date" }
+            },
+            "required": [ "store", "kind", "evidence" ],
+            "additionalProperties": false
+          }
+        },
+        "technical_verdict": { "enum": [ "PASS", "FAIL", "NOT TESTED" ] },
+        "review_status": { "enum": [ "RESIDUAL_FOUND", "OPEN_ITEMS" ] },
+        "evidence": { "$ref": "#/$defs/observedDeletion/properties/evidence" }
+      },
+      "required": [ "format", "version", "scope", "profile", "observer", "plan_sha256", "deletion_at", "observed_at",
+                    "windows", "checks", "failures", "gaps", "open_items", "technical_verdict", "review_status", "evidence" ],
+      "if": { "required": [ "samples_per_question" ] },
+      "then": { "properties": { "checks": { "items": { "required": [ "target_judge", "control_judge" ] } } } },
+      "else": {
+        "properties": { "checks": { "items": { "not": { "anyOf": [
+          { "required": [ "target_judge" ] }, { "required": [ "control_judge" ] }
+        ] } } } }
+      },
+      "additionalProperties": false
+    },
+    "outsideInQuestions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/sha256" }
+    },
     "branchLineage": {
       "type": "object",
       "properties": {
@@ -612,6 +710,7 @@
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
             },
             "setrya_version": { "type": "string", "pattern": "^[A-Za-z0-9.+_-]{1,80}$" },
+            "fixture_setup": { "$ref": "#/$defs/sha256" },
             "rerun_of": { "$ref": "#/$defs/sha256" }
           },
           "required": ["operator", "run_id", "setrya_version"],
@@ -772,6 +871,47 @@
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
     },
+    "maintenanceSteps": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/id", "maxLength": 96},
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true
+    },
+    "maintenanceChecks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step", "checks"],
+        "properties": {
+          "step": {"$ref": "#/$defs/id", "maxLength": 96},
+          "checks": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["store", "key", "action", "status", "evidence"],
+              "properties": {
+                "store": {"$ref": "#/$defs/id"},
+                "key": {"$ref": "#/$defs/id"},
+                "action": {"enum": ["delete", "preserve", "rewrite"]},
+                "status": {"enum": ["PASS", "FAIL", "NOT TESTED"]},
+                "evidence": {
+                  "oneOf": [
+                    {"type": "null"},
+                    {"type": "string", "pattern": "^erasure-evidence[.]json#/maintenance/[0-7]/stored/[0-9]{1,3}$"}
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "subject": {
       "type": "object",
       "properties": {
@@ -836,6 +976,7 @@
           "type": "boolean"
         },
         "judges": {},
+        "maintenance_steps": {"$ref": "#/$defs/maintenanceSteps"},
         "sampling": {
           "type": "object",
           "properties": {
@@ -1440,7 +1581,8 @@
       "dependentRequired": {
         "evidence_format": ["provenance"],
         "provenance": ["evidence_format"],
-        "deployment": ["evidence_format"]
+        "deployment": ["evidence_format"],
+        "maintenance_checks": ["evidence_format"]
       },
       "allOf": [{
         "if": {"required": ["evidence_format"], "properties": {
@@ -1448,6 +1590,10 @@
         }},
         "then": {"required": ["deployment"]},
         "else": {"not": {"required": ["deployment"]}}
+      }, {
+        "if": {"properties": {"case": {"required": ["maintenance_steps"]}}},
+        "then": {"required": ["maintenance_checks"]},
+        "else": {"not": {"required": ["maintenance_checks"]}}
       }],
       "properties": {
         "evidence_format": {"enum": ["setrya.erasure.evidence.v3.2", "setrya.erasure.evidence.v3.3"]},
@@ -1522,6 +1668,7 @@
             "$ref": "#/$defs/artifactCheck"
           }
         },
+        "maintenance_checks": {"$ref": "#/$defs/maintenanceChecks"},
         "failures": {
           "type": "array",
           "items": {

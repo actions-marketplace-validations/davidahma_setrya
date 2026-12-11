@@ -335,12 +335,32 @@ jobs:
           path: ${{ runner.temp }}/recorded-review/
           if-no-files-found: warn
 
+  typescript:
+    name: TypeScript copy scan and HTTP starter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+          package-manager-cache: false
+      - run: python -m pip install '.[typescript,case-yaml,pytest]'
+      - run: >
+          python -m pytest -q tests/test_typescript_copy_sites.py
+          tests/test_node_copy_patterns.py tests/test_erasure_typescript_starter.py tests/test_oscal_export.py
+
   ci:
     name: CI
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [tests, pgvector, elasticsearch, recorded-review, secrets]
+    needs: [tests, pgvector, elasticsearch, recorded-review, secrets, typescript]
     steps:
       - name: Require all matrix cells to pass
         env:
@@ -349,4 +369,8 @@ jobs:
           ELASTIC_RESULT: ${{ needs.elasticsearch.result }}
           RECORDED_RESULT: ${{ needs.recorded-review.result }}
           SECRET_SCAN_RESULT: ${{ needs.secrets.result }}
-        run: test "$MATRIX_RESULT" = success && test "$PGVECTOR_RESULT" = success && test "$ELASTIC_RESULT" = success && test "$RECORDED_RESULT" = success && test "$SECRET_SCAN_RESULT" = success
+          TYPESCRIPT_RESULT: ${{ needs.typescript.result }}
+        run: |
+          test "$MATRIX_RESULT" = success && test "$PGVECTOR_RESULT" = success &&
+            test "$ELASTIC_RESULT" = success && test "$RECORDED_RESULT" = success &&
+            test "$SECRET_SCAN_RESULT" = success && test "$TYPESCRIPT_RESULT" = success

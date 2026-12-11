@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.21.0
+
+- Publish a draft, vendor-neutral memory deletion test specification with questionnaire wording and explicit rules for missing observations.
+- Run a three-lane synthetic workspace case across source notes, a summary, an answer cache, two authenticated HTTP readers, and a held worker. Download the signed assessment and verify the reviewer packet offline.
+- Publish fixture-backed examples of stale summaries, late cache fills, and stale retry payloads.
+- Refresh both OpenDesk trial service images to pick up the OpenSSL 4.0.4 packages.
+
+## 1.20.0
+
+- Sample outside-in answers repeatedly and use an optional paraphrase-aware judge. Each window checks that the judge recognizes a reviewed paraphrase and rejects a clean example before sending it application answers. Preserve one-read v0 evidence and keep uncertain answers inconclusive.
+- Support separately trusted GitHub workflow identities for independent assessments, with explicit consent to publish transparency metadata for custom workflows. Retain historical synthetic verification.
+- Document the stable Workspace integration API. Clarify the release cadence and keep the existing 1.x compatibility and support dates.
+
+This release ships early to support private-by-default ticket verification and to distinguish reworded answers from missing evidence.
+
+## 1.19.0
+
+- Probe what an application still returns after deletion through its JSON API. Record the positive baseline and retained control, then replay day 0, 1, and 7 observations offline.
+- State who ran an assessment and where. A designated Setrya workflow signs a synthetic assessment under its own Sigstore identity and verifies the public transparency entry offline.
+- Record stated model-provider retention as an open assumption in receipts, assessments, and OSCAL exports.
+- Keep 1.x compatible through February 25, 2027 and provide security and verdict-correctness fixes through August 25, 2027.
+
+## 1.18.0
+
+- Report unknown copy coverage for skipped source and unresolved storage writes. Scan JavaScript and CommonJS, recognize common SQL clients, and flag Python and Node background writes.
+- Include the original verdict and per-check outcomes in OSCAL observations. Publish a second control-mapping draft for review.
+- Pair independently signed vendor runs using the fixture setup and backend versions. Either side can use a Cosign key or a Sigstore identity.
+- Give provider API readback its own exchange kind for governance tickets and OSCAL. Qualify it against local responses.
+- Keep Redis invalidation retryable after a partial failure, and enforce journal snapshot ordering during standalone observed-deletion replay.
+
+This bundled correction ships ahead of the regular release window because incomplete scans could appear clear.
+
+## 1.17.0
+
+- Scan TypeScript copy sites from the CLI and GitHub Action using an optional Python extra. A Node and SQLite starter runs authenticated HTTP deletion checks without npm.
+- Publish an opt-in control-mapping draft for auditor review. OSCAL exports record the selected draft's version and digest.
+
+## 1.16.0
+
+- Check that distinct erased and held records still satisfy their rules after each declared maintenance operation. The legal-hold demo exercises deletion, SQLite consolidation, and summary regeneration.
+- Link preservation observations to signed receipt evidence in OSCAL. Release comparisons flag lost maintenance coverage by route and conversation.
+
+## 1.15.0
+
+- Export OSCAL 1.2.0 Assessment Results from a signed and replayed receipt exchange. Record the evidence, selected Assessment Plan, mapping version, signer, verdict and open items for governance review.
+
+## 1.14.0
+
+Skipped. The next published version after 1.13.0 was 1.15.0.
+
 ## 1.13.0
 
 - Compare separately signed vendor runs by verdict and surface. A disagreement requires review before accepting the newer result. Check the fixture version before starting a linked rerun.

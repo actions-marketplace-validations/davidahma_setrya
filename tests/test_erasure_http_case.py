@@ -146,6 +146,7 @@ class HttpCaseTests(unittest.TestCase):
         cfg = self.yaml.safe_load(path.read_text())
         store = cfg["stores"]["memory"]
         store.update(kind="sqlite", table="memo", key_column="id", scope_column="scope", content_column="body")
+        cfg["provider_retention"] = [{"provider": "model-api", "setting": "zero-data-retention", "owner": "platform"}]
         path.write_text(self.yaml.safe_dump(cfg, sort_keys=False))
         db, journal = self.root / "app.sqlite", self.root / "copies.sqlite"
         os.environ[store["connection_env"]] = str(db)
@@ -173,10 +174,12 @@ class HttpCaseTests(unittest.TestCase):
                             for call in capture.call_args_list))
         with chdir(self.root):
             self.cli(0, "replay", "setrya-receipt")
+            self.cli(3, "replay", "setrya-receipt", "--case-review")
             self.cli(2, "run", path)
             self.cli(2, "run", path, "--case", path)
         self.assertEqual(self.erase_calls, 1)
         evidence = json.loads((self.root / "setrya-receipt" / "erasure-evidence.json").read_text())
+        self.assertIn("zero data retention", self.cli(0, "receipt", "summary", self.root / "setrya-receipt"))
         self.assertEqual({(r["action"], r["details"]["operation"], r["store"], r["key"]) for r in evidence["journal"]},
                          {("retrieved", op, "memory", "1") for op in ("fixture.inspect", "fixture.scan")})
         events = CopyJournal(journal).history(Subject(self.subject, "synthetic-test"))

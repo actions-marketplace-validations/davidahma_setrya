@@ -45,6 +45,8 @@
       <input id="issuer" maxlength="2048" spellcheck="false">
       <label for="identity">Expected certificate identity</label>
       <input id="identity" maxlength="2048" spellcheck="false">
+      <label for="operator-policy">Approved assessment operator policy JSON (for a custom workflow)</label>
+      <input id="operator-policy" type="file">
     </fieldset>
     <fieldset>
       <legend>Optional receipt pins</legend>
@@ -132,6 +134,53 @@ function same(left, right) {
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length
     && keys.every(key => Object.hasOwn(right, key) && same(left[key], right[key]));
+}
+
+const githubIssuer = "https://token.actions.githubusercontent.com";
+const syntheticWorkflow = "davidahma/setrya/.github/workflows/independent-assessment.yml@refs/heads/main";
+
+async function assessmentSigner(manifest, policy, policyFile) {
+  const execution = manifest.execution;
+  demand(Array.isArray(manifest.repositories) && manifest.repositories.every(repo => Array.isArray(repo?.receipts)),
+    "INVALID_MANIFEST", "Expected repository and receipt lists in the signed assessment.");
+  const receipts = manifest.repositories.flatMap(repo => repo.receipts);
+  const isOperator = execution?.basis === "setrya-ci" || receipts.some(row => row?.execution?.basis === "setrya-ci");
+  if (!isOperator && !policyFile) return policy;
+  const separateProbe = row => execution.scope === "customer" && row?.profile === "outside-in" &&
+    row.execution?.basis === "declared" && row.commit_binding === "unbound" && row.details?.deployment === null;
+  const workflowReceipt = row => same(row?.execution, execution) &&
+    (execution.scope !== "customer" || row?.profile !== "outside-in");
+  demand(execution?.basis === "setrya-ci" && receipts.some(workflowReceipt) &&
+    receipts.every(row => workflowReceipt(row) || separateProbe(row)) && policy.kind === "sigstore-bundle",
+    "WRONG_SIGNER", "Expected a keyless assessment bound to the approved operator.");
+  demand(execution.scope !== "customer" || (manifest.format === "setrya.assessment.v2" &&
+    typeof manifest.client === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(manifest.client) &&
+    manifest.client.trim() === manifest.client), "WRONG_SIGNER", "A customer operator assessment requires a client label.");
+  if (!policyFile) {
+    demand(same(execution, {operator: "Setrya", environment: "synthetic-github-actions", basis: "setrya-ci"}) &&
+      policy.identity === "https://github.com/" + syntheticWorkflow && policy.issuer === githubIssuer,
+    "WRONG_SIGNER", "Provide the approved operator policy JSON for this workflow or select the historical synthetic signer.");
+    return policy;
+  }
+  const approved = parseJSON(decoder.decode(await read(policyFile, 8192, "WRONG_SIGNER")), "WRONG_SIGNER");
+  const {operator, environment, scope, workflow_ref} = approved || {};
+  const workflowPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml@refs\/heads\/[A-Za-z0-9/_.-]+$/;
+  const validLabel = value => typeof value === "string" && value.length > 0 && [...value].length <= 128 &&
+    value === value.trim() && !/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/u.test(value);
+  demand(same(approved, {format: "setrya.assessment-operator-policy.v1", operator, environment, scope, workflow_ref}) &&
+    validLabel(operator) && validLabel(environment) && ["synthetic", "customer"].includes(scope) &&
+    typeof workflow_ref === "string" && workflow_ref.length <= 512 && workflow_ref === workflow_ref.trim() && workflowPattern.test(workflow_ref) &&
+    (scope !== "customer" || workflow_ref !== syntheticWorkflow), "WRONG_SIGNER", "Invalid approved operator policy.");
+  const ci = execution.ci;
+  const validRun = value => typeof value === "string" && value === value.trim() && /^[1-9][0-9]{0,23}$/.test(value);
+  demand(ci && same(execution, {operator, environment, scope, basis: "setrya-ci", ci}) &&
+    same(ci, {workflow_ref, workflow_sha: ci.workflow_sha, run_id: ci.run_id, run_attempt: ci.run_attempt}) &&
+    typeof ci.workflow_sha === "string" && ci.workflow_sha === ci.workflow_sha.trim() && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ci.workflow_sha) &&
+    validRun(ci.run_id) && validRun(ci.run_attempt), "WRONG_SIGNER", "Assessment execution differs from the approved operator policy.");
+  const identity = "https://github.com/" + workflow_ref;
+  demand((!policy.identity || policy.identity === identity) && (!policy.issuer || policy.issuer === githubIssuer),
+    "WRONG_SIGNER", "The entered signer differs from the approved operator policy.");
+  return {...policy, identity, issuer: githubIssuer};
 }
 
 let engine;
@@ -238,7 +287,8 @@ const drillName = "erasure-evidence.json";
 
 function evidenceKind(document, receipt, evidence, file) {
   const observed = document.evidence_kind === "read-only-observation";
-  const vendor = document.evidence_kind === "vendor-attestation";
+  const provider = document.evidence_kind === "provider-readback";
+  const vendor = document.evidence_kind === "vendor-attestation" || provider;
   const observedKind = ["setrya.observed-deletion.v1", "setrya.observed-deletion.v1.1"];
   const drillKinds = ["setrya.erasure.evidence.v3", "setrya.erasure.evidence.v3.sampled",
     "setrya.erasure.evidence.v3.1", "setrya.erasure.evidence.v3.2", "setrya.erasure.evidence.v3.3"];
@@ -248,7 +298,8 @@ function evidenceKind(document, receipt, evidence, file) {
   demand(receipt?.format === "setrya.erasure.receipt.v3" && receipt.version === 3 && receipt.scope === document.scope &&
     receipt.evidence?.file === file && (recordsProducer ? receipt.evidence_format === format
       : !Object.hasOwn(receipt, "evidence_format")) &&
-    (vendor ? receipt.profile === "vendor-conformance" && !Object.hasOwn(evidence, "format")
+    (vendor ? receipt.profile === "vendor-conformance" && !Object.hasOwn(evidence, "format") &&
+        (!provider || Object.hasOwn(receipt, "readback"))
       : observed ? receipt.profile === "observed-deletion" && observedKind.includes(format)
         : !Object.hasOwn(receipt, "profile") && evidence.scope === "person" && drillKinds.includes(format)),
   "EVIDENCE_KIND_MISMATCH", "The original receipt or evidence belongs to a different evidence kind.");
@@ -377,17 +428,21 @@ function projection(document, receipt, evidence, observed) {
   "CLAIMS_MISMATCH", "The original receipt has missing or invalid producer provenance.");
   let stores;
   let routes;
-  if (document.evidence_kind === "vendor-attestation") {
+  const provider = document.evidence_kind === "provider-readback";
+  if (document.evidence_kind === "vendor-attestation" || provider) {
     stores = [];
     routes = [];
     const kind = Object.hasOwn(receipt, "readback") ? "api-readback" : "fixture";
     const checks = receipt.checks.map(row => ({surface: row.surface, status: row.status}));
     const vendor = {kind, checks, target: receipt.target, versions: receipt.versions,
-      ...(Object.hasOwn(receipt, "execution") ? {execution: receipt.execution} : {})};
+      ...(Object.hasOwn(receipt, "execution") ? {execution: receipt.execution} : {}),
+      ...(provider ? {scope_sha256: receipt.readback.scope_sha256} : {})};
     demand(same(document.vendor, vendor) && last === instant(evidence.observed_at) &&
       receipt.target === evidence.target && same(receipt.versions, evidence.versions) &&
       same(receipt.execution, evidence.execution) && same(receipt.readback, evidence.readback) &&
-      receipt.certification === "UNQUALIFIED",
+      receipt.certification === "UNQUALIFIED" && (!provider ||
+        instant(document.observation.first_checked_at) === instant(receipt.readback.baseline_at) &&
+        instant(receipt.readback.baseline_at) <= last),
     "CLAIMS_MISMATCH", "The vendor target, timing, execution or surface outcomes differ from the original result.");
   } else if (observed) {
     stores = [...evidence.request.stores].sort();
@@ -443,7 +498,9 @@ async function verifyBundle(files, keyFile, pins = {}) {
     passed();
 
     step("Signer and signature");
-    const policy = pins.policy || {kind: "cosign-detached"};
+    const requested = pins.policy || {kind: "cosign-detached"};
+    demand(assessment || !pins.operatorPolicy, "WRONG_SIGNER", "Use an operator policy only with a signed assessment.");
+    const policy = assessment ? await assessmentSigner(manifest, requested, pins.operatorPolicy) : requested;
     const signature = await read(selected.get(signatureName), policy.kind === "sigstore-bundle" ? trustLimit : 1024);
     const signer = await verifySignature(raw, signature, manifest, keyFile, policy);
     passed();
@@ -543,6 +600,10 @@ async function verifyBundle(files, keyFile, pins = {}) {
       detail += "\n" + origin + " · " + vendor.target + " · recorded operator " + (vendor.execution?.operator ?? "unrecorded");
       detail += "\nAuthentication applies to the exchange issuer.";
       const versions = Object.keys(vendor.versions).sort().map(name => name + " " + vendor.versions[name]);
+      if (manifest.evidence_kind === "provider-readback") {
+        detail += "\nBaseline " + manifest.observation.first_checked_at +
+          "\nObserved API scope SHA-256 " + vendor.scope_sha256;
+      }
       if (versions.length) detail += "\nRecorded versions " + versions.join(", ");
       for (const row of vendor.checks) detail += "\n" + row.status + " · " + row.surface;
     }
@@ -563,7 +624,7 @@ const form = document.getElementById("verify");
 const result = document.getElementById("result");
 const detail = document.getElementById("detail");
 const checks = document.getElementById("checks");
-const ids = ["bundle", "policy", "key", "trust", "issuer", "identity", "ticket", "frame", "deployment", "commit"];
+const ids = ["bundle", "policy", "key", "trust", "issuer", "identity", "operator-policy", "ticket", "frame", "deployment", "commit"];
 const inputs = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
 function clear() {
   result.textContent = "";
@@ -600,7 +661,8 @@ form.addEventListener("submit", async event => {
     const policy = kind === "sigstore-bundle" ? {kind, trust: inputs.trust.files[0],
       issuer: inputs.issuer.value.trim(), identity: inputs.identity.value.trim()} : {kind};
     const checked = await verifyBundle(inputs.bundle.files, key, {policy, ticket: inputs.ticket.value.trim(),
-      frame: inputs.frame.value.trim(), deployment: inputs.deployment.files[0], commit: inputs.commit.value.trim()});
+      frame: inputs.frame.value.trim(), deployment: inputs.deployment.files[0], commit: inputs.commit.value.trim(),
+      operatorPolicy: kind === "sigstore-bundle" ? inputs["operator-policy"].files[0] : undefined});
     detail.textContent = checked.detail;
     showChecks(checked.checks);
     result.textContent = "Bundle checks passed.";

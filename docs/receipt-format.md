@@ -6,6 +6,8 @@ The `branch-lineage` profile checks store derivations and disclosed restore wind
 
 Keep the whole directory. Run `setrya replay DIRECTORY` to recompute the decision offline or add `--case-review` to require closure of open items. The public Python reviewer accepts the same evidence.
 
+Record a model provider's stated retention setting with `ExternalItem.provider_retention("model-api", "zero-data-retention", owner="platform", subject_ref=subject.ref)` and pass the item in `external_items` when running the drill. Add `follow_up` with a date if the owner needs to recheck it. It remains an open configuration assumption even when the application stores pass. Available settings include `zero-data-retention`, `modified-abuse-monitoring`, `standard`, `custom`, and `unknown`. Keep contracts, account identifiers, and credentials out of the receipt. [Result scope](what-a-setrya-result-proves.md)
+
 ```python
 from setrya.receipts import exit_code, replay, summary
 
@@ -18,7 +20,7 @@ Replay establishes what the captured reads and exhibits support. Authenticate th
 
 The draft exchange wraps an original person receipt so another team can authenticate the issuer and replay the evidence offline. It supports synthetic drills and observed-deletion receipts. [Draft v1 exchange](receipt-exchange.md)
 
-For conformance results, the operator identifies the recorded execution. `setrya conformance review` verifies the signer and replays the evidence. Comparing a linked rerun also checks that the original and rerun have separate trusted signing keys, separate captures, and matching tested versions. [Conformance review](vendor-conformance.md#review-who-ran-the-test) · [Attach a receipt to a governance ticket](governance-handoff.md)
+For conformance results, the operator identifies the recorded execution. `setrya conformance review` verifies the signer and replays the evidence. A linked rerun requires distinct trusted keys or Sigstore identities, separate captures, matching backend versions, and matching fixture setups. Historical setups without recorded or published equivalence use the exact original Setrya version. [Conformance review](vendor-conformance.md#review-who-ran-the-test) · [Attach a receipt to a governance ticket](governance-handoff.md)
 
 When captured evidence links a deferred writer to a returned copy, the review labels the failure as a stale write-back. The receipt includes the observations supporting that attribution. [Write-back evidence](write-back.md) · [Glossary](glossary.md)
 

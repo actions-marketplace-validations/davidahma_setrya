@@ -1,6 +1,6 @@
 services:
   database:
-    image: cgr.dev/chainguard/postgres:latest@sha256:1ddd2b418d34fc8e078effef72c32fba242df0de407ba2507c7102b34da2ad05
+    image: cgr.dev/chainguard/postgres:latest@sha256:ea54e4e8b955b4ba9fd0a3bd0bf6a175e06d67135373cc3a21bbf41816c55c16
     user: "postgres"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -22,7 +22,7 @@ services:
       - /tmp:mode=1777
 
   model:
-    image: cgr.dev/chainguard/python:latest@sha256:4b2cec05cea94a58e635f21ca5d7c642d24ec58258008bf9341a0c062de5d99d
+    image: cgr.dev/chainguard/python:latest@sha256:9e1ced6245829bfad6afeff01bdeda27fef74a98881ef638ca7d5a84daf53b68
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m

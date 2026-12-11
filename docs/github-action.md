@@ -10,17 +10,17 @@ Start in the root of a GitHub repository with Python 3.11 or later on macOS or L
 git switch -c try-setrya
 python3 -m venv .venv-setrya
 . .venv-setrya/bin/activate
-python -m pip install setrya==1.13.0
+python -m pip install setrya==1.21.0
 setrya init --output setrya-case
 setrya doctor --starter setrya-case/test_erasure.py --mode deletion
 mkdir -p .github/workflows
-curl -fsSL https://github.com/davidahma/setrya/releases/download/v1.13.0/setrya-quickstart.yml -o .github/workflows/setrya.yml
+curl -fsSL https://github.com/davidahma/setrya/releases/download/v1.21.0/setrya-quickstart.yml -o .github/workflows/setrya.yml
 git add setrya-case/test_erasure.py .github/workflows/setrya.yml
 git commit -m "Run the Setrya deletion check on pull requests"
 git push -u origin HEAD
 ```
 
-Open a PR against your default branch. The [release workflow](https://github.com/davidahma/setrya/releases/download/v1.13.0/setrya-quickstart.yml) installs `setrya==1.13.0` and runs the SHA-pinned Setrya Action in `deletion` mode. It asks as the sample reader, calls the deletion operation, and checks the store and the answers again. No worker hook is required.
+Open a PR against your default branch. The [release workflow](https://github.com/davidahma/setrya/releases/download/v1.21.0/setrya-quickstart.yml) installs `setrya==1.21.0` and runs the SHA-pinned Setrya Action in `deletion` mode. It asks as the sample reader, calls the deletion operation, and checks the store and the answers again. No worker hook is required.
 
 In the PR’s **Checks** tab, open the **Setrya erasure** run. Expect **PASS · READY_FOR_REVIEW** and the `setrya-receipt` artifact. On a same-repository PR, each push updates one verdict comment. It links to the receipt, names any observed failure or evidence gap and identifies outstanding review items. The artifact contains the underlying store and caller observations. Fork PRs get the check summary and artifact; the comment job requires write permission and runs separately. [Example PR comment](https://github.com/davidahma/setrya/pull/38#issuecomment-7065545463)
 
@@ -67,3 +67,7 @@ The Action returns 0 for PASS, 1 for FAIL, 2 for ERROR and 3 for NOT TESTED. The
 If the setup or installation step fails before the fixture starts, the same-repository workflow updates the existing comment to **ERROR · UNAVAILABLE**. The workflow run links to the failing step.
 
 The downloaded workflow uses the exact commit behind the release tag in both jobs. The release build checks the generated file against that commit before publishing the package. The repository keeps the source workflow under `docs/examples/first-pr/`.
+
+## Start from a TypeScript app
+
+Use the [copy coverage workflow](copy-coverage.md#run-it-in-a-pull-request) with `copy-language: typescript` and the Python `typescript` extra to flag new copy sites before wiring a drill. The [TypeScript starter](typescript-starter.md) runs the HTTP deletion drill against a Node and SQLite app with no npm dependencies. Run that case from a workflow step and upload its receipt for replay.

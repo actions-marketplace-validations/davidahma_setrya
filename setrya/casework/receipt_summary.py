@@ -6,8 +6,12 @@ import json
 from pathlib import Path
 import re
 
-from setrya.core.receipt_v3 import answer_slots, attribution_lines, human_issue, post_erasure_findings, sample_rows, GROUPED_EVIDENCE_FORMATS
+from setrya.core.receipt_v3 import (
+    GROUPED_EVIDENCE_FORMATS, answer_slots, attribution_lines, human_issue, maintenance_lines, post_erasure_findings,
+    sample_rows,
+)
 from setrya.offboarding.inputs import read_regular_bytes, require, unique_fields
+from setrya.core.assumptions import retention_label, retention_setting
 from setrya.receipt_format import FORMAT_V3, MAX_BUNDLE_FILE_BYTES
 from setrya.receipts import replay, replay_bytes, summary as technical_summary, write_back_lead
 from .customer import customer_text
@@ -108,6 +112,16 @@ def _outcome(bundle, receipt, *, audience):
             f"Ciphertext copies: {counts['crypto-erased']} crypto-erased, {counts['absent']} absent, "
             f"{counts['recoverable']} recoverable, {counts['unknown']} unknown.",
         ]
+    if profile == "outside-in":
+        from setrya.probe.evidence import failure_kinds
+
+        counts = Counter(check["status"] for check in receipt["checks"])
+        origin = receipt["observer"]
+        return failure_kinds(receipt), [
+            f"Outside-in answers · {counts['PASS']} passed, {counts['FAIL']} failed, {counts['NOT TESTED']} not tested.",
+            f"Declared observer {origin['operator']} · {origin['environment']} · {origin['origin']}.",
+            "A passing answer check covers the prompts, identities and times in the receipt. Store deletion requires separate evidence.",
+        ]
     if profile == VENDOR:
         counts = Counter(check["status"] for check in receipt["checks"])
         return set(), [f"Vendor checks: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['NOT TESTED']} not tested."]
@@ -194,7 +208,7 @@ def receipt_summary(bundle, *, audience="reviewer", output_format="text", case_i
                                   f"Review status {receipt['review_status']}"])]
         evidence = receipt.get("evidence", {})
         anchors = [f"{evidence['file']}  SHA-256 {evidence['sha256']}"] if "file" in evidence else []
-        if audience == "engineer":
+        if audience == "engineer" and receipt.get("profile") != "outside-in":
             sections.append(("Observations", technical_summary(receipt).splitlines()))
             anchors.extend(f"- {item['store']}/{item['key']}  {', '.join(item['evidence'])}"
                            for item in receipt.get("artifact_checks", ()))
@@ -204,6 +218,7 @@ def receipt_summary(bundle, *, audience="reviewer", output_format="text", case_i
             scope = {"person": "Shared-record deletion drill" if shared else "Person deletion drill",
                      "tenant": "Tenant offboarding", "discovery": "Discovery case",
                      "observed-deletion": "Read-only verification", "follow-up": "Open-item follow-up",
+                     "outside-in": "Outside-in answer probes",
                      BRANCHES: "Branch and restore lineage", CRYPTO: "Read-only key-destruction evidence",
                      VENDOR: "Provider API readback" if "readback" in receipt else "Vendor conformance fixture"}.get(profile, profile)
             sections.append(("Scope", [scope, *(["Write-back check " + receipt["race"]] if receipt.get("race") else [])]))
@@ -220,11 +235,16 @@ def receipt_summary(bundle, *, audience="reviewer", output_format="text", case_i
             kind = item.get("kind") or item.get("status") or "review"
             owner = item.get("owner") or "unassigned"
             date = item.get("follow_up") or "unscheduled"
-            if item.get("evidence") == "remote-copies-uninspected":
+            setting = retention_label(retention_setting(item))
+            if setting:
+                items.append(f"- {label} · Stated provider assumption: {setting}. Owner {owner}. Follow-up {date}.")
+            elif item.get("evidence") == "remote-copies-uninspected":
                 items.append(f"- {label} · Remote copies were not inspected. Owner {owner}. Follow-up {date}.")
             else:
                 items.append(f"- {label} ({kind})  owner {owner}  follow-up {date}")
         sections.append(("Open items", items or ["No open items recorded."]))
+    if receipt.get("maintenance_checks") and audience == "reviewer":
+        sections.append(("Maintenance checks", list(maintenance_lines(receipt))))
     if receipt.get("profile") == VENDOR and audience != "engineer":
         from ..vendor.report import execution_lines
 

@@ -1,7 +1,9 @@
 # Release schedule
 
-Setrya targets one scheduled release every two weeks. Fixes that need to reach users sooner can ship separately. Each release runs the repository's checks, exercises an install from PyPI, and records evidence that a reviewer can replay. [Release notes](../CHANGELOG.md)
+Setrya targets a roughly two-week cadence for routine releases. Individual PRs can merge as they pass CI. The package, Action, release notes, and quickstart pins update together at the release. Security, privacy and verdict-correctness fixes can ship sooner. Each release checks the exact merge commit and exercises a clean PyPI install. [Release notes](../CHANGELOG.md)
 
-Setrya 2.0 is targeted for February 2, 2027. It is the planned removal point for deprecated 1.x CLI commands and their top-level discoverability. The list is maintained with their migration paths. Teams that still run those commands can pin a 1.x release during migration. Open a [compatibility issue](https://github.com/davidahma/setrya/issues) for a workflow without an equivalent. [Legacy migration guide](other-drills.md) · [API stability](api-stability.md)
+Use the latest release for ordinary use. For a paired vendor run, follow the recorded fixture setup and backend versions. [Vendor rerun compatibility](vendor-conformance.md#review-who-ran-the-test)
+
+The 1.x CLI and fixture APIs remain compatible through February 25, 2027. Setrya 2.0 will ship in March 2027 at the earliest. Deprecated 1.x commands remain available throughout the 1.x series. We will publish security and verdict-correctness fixes on the latest 1.x release through August 25, 2027. Open a [compatibility issue](https://github.com/davidahma/setrya/issues) for a workflow without an equivalent. [Legacy migration guide](other-drills.md) · [API stability](api-stability.md)
 
 Setrya 1.x accepts `--mode write-back` and `--mode late-write` for the same drill. The CLI rename to `write-back` is planned for 2.0. Archived receipts retain their recorded mode and replay rules. [CLI modes](erasure-cli.md)

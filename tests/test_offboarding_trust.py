@@ -100,7 +100,7 @@ class TrustTests(unittest.TestCase):
                 self.assertEqual(Path(command[3]).read_bytes(), bundle.read_bytes())
                 self.assertEqual(command[4], "--trusted-root")
                 self.assertEqual(Path(command[5]).read_bytes(), root.read_bytes())
-                self.assertEqual(command[6:-1], ["--certificate-identity", "reviewer@example.com",
+                self.assertEqual(command[6:-1], ["--insecure-ignore-tlog=false", "--certificate-identity", "reviewer@example.com",
                                                  "--certificate-oidc-issuer", "https://issuer.example"])
                 self.assertEqual(Path(command[-1]).read_bytes(), RECEIPT.read_bytes())
 

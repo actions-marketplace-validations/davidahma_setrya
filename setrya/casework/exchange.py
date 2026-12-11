@@ -32,7 +32,12 @@ _SYSTEM_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+:-]{0,95}")
 _OBSERVED = "read-only-observation"
 _SYNTHETIC = "synthetic-drill"
 _VENDOR = "vendor-attestation"
-_COMPANIONS = {_OBSERVED: OBSERVED_EVIDENCE, _SYNTHETIC: DRILL_EVIDENCE, _VENDOR: OBSERVED_EVIDENCE}
+_PROVIDER = "provider-readback"
+_VENDOR_KINDS = (_VENDOR, _PROVIDER)
+_COMPANIONS = {
+    _OBSERVED: OBSERVED_EVIDENCE, _SYNTHETIC: DRILL_EVIDENCE,
+    _VENDOR: OBSERVED_EVIDENCE, _PROVIDER: OBSERVED_EVIDENCE,
+}
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _MANIFEST_FIELDS = {
     "format", "status", "evidence_kind", "scope", "system", "signature_type", "observation", "ticket", "surfaces",
@@ -91,11 +96,11 @@ def _signature_type(key):
 
 
 def _receipt_kind(header):
-    message = "The exchange needs an original v3 person drill, read-only observation or vendor conformance receipt."
+    message = "The exchange needs an original v3 person drill, read-only observation, vendor fixture or provider readback."
     _check(header.get("format") == FORMAT_V3 and header.get("version") == 3, "EVIDENCE_KIND_MISMATCH", message)
     scope, profile = header.get("scope"), header.get("profile")
     if scope == "vendor" and profile == VENDOR:
-        return _VENDOR
+        return _PROVIDER if "readback" in header else _VENDOR
     _check(scope == "person" and (profile == OBSERVED or "profile" not in header), "EVIDENCE_KIND_MISMATCH", message)
     return _OBSERVED if profile == OBSERVED else _SYNTHETIC
 
@@ -130,13 +135,14 @@ def _replay(source, *, declared_kind=None):
     header = _decode(raw, "CLAIMS_MISMATCH")
     data = _decode(evidence, "CLAIMS_MISMATCH")
     kind = _receipt_kind(header)
-    if kind == _VENDOR:
+    if kind in _VENDOR_KINDS:
         format_matches = "format" not in data
     else:
         prefix = "setrya.observed-deletion." if kind == _OBSERVED else "setrya.erasure.evidence.v3"
         evidence_format = data.get("format")
         format_matches = isinstance(evidence_format, str) and evidence_format.startswith(prefix)
-    _check(format_matches and evidence_name == _COMPANIONS[kind] and declared_kind in (None, kind),
+    legacy_readback = kind == _PROVIDER and declared_kind == _VENDOR
+    _check(format_matches and evidence_name == _COMPANIONS[kind] and (declared_kind in (None, kind) or legacy_readback),
            "EVIDENCE_KIND_MISMATCH", "The original receipt, evidence and declared kind must describe the same observation.")
     bound = header.get("evidence")
     _check(isinstance(bound, dict) and bound.get("file") == evidence_name,
@@ -150,7 +156,7 @@ def _replay(source, *, declared_kind=None):
             _check(next_snapshot is None or first_end <= stamp(next_snapshot), "SNAPSHOT_ORDER",
                    "The second journal snapshot must follow the first completed observation.")
             receipt = derive(OBSERVED, data, digest, None)
-        elif kind == _VENDOR:
+        elif kind in _VENDOR_KINDS:
             receipt = derive(VENDOR, data, digest, None)
         else:
             receipt = derive_drill(data, digest)
@@ -172,8 +178,8 @@ def _equal(left, right):
     return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
-def _project(source, system, signature_type, receipt, data):
-    kind = _receipt_kind(receipt)
+def _project(source, system, signature_type, receipt, data, *, declared_kind=None):
+    kind = declared_kind or _receipt_kind(receipt)
     ticket = None
     vendor = {}
     observation = {"last_checked_at": _utc(receipt["observed_at"])}
@@ -181,7 +187,7 @@ def _project(source, system, signature_type, receipt, data):
         observation["first_checked_at"] = _utc(data["find"]["checked_at"])
         ticket = {"id": receipt["request_id"], "frame_sha256": receipt["frame_sha256"]}
         stores, routes = sorted(data["request"]["stores"]), []
-    elif kind == _VENDOR:
+    elif kind in _VENDOR_KINDS:
         stores, routes = [], []
         vendor["vendor"] = {
             "kind": "api-readback" if "readback" in receipt else "fixture",
@@ -190,6 +196,9 @@ def _project(source, system, signature_type, receipt, data):
             "checks": [{"surface": row["surface"], "status": row["status"]} for row in receipt["checks"]],
             **({"execution": receipt["execution"]} if "execution" in receipt else {}),
         }
+        if kind == _PROVIDER:
+            observation["first_checked_at"] = _utc(receipt["readback"]["baseline_at"])
+            vendor["vendor"]["scope_sha256"] = receipt["readback"]["scope_sha256"]
     else:
         case = receipt["case"]
         observation["drill_duration_ms"] = receipt["drill_duration_ms"]
@@ -227,21 +236,23 @@ def pack(directory, *, output, system, version, key=None, synthetic=False):
 def _manifest(raw):
     manifest = _decode(raw, "INVALID_MANIFEST")
     kind = manifest.get("evidence_kind")
-    is_vendor = kind == _VENDOR
+    is_vendor = kind in _VENDOR_KINDS
     required = _MANIFEST_FIELDS | ({"vendor"} if is_vendor else set())
     optional = {"deployment"} if kind == _SYNTHETIC else set()
     _check(required <= manifest.keys() <= required | optional
            and manifest["format"] == FORMAT and manifest["status"] == "draft"
            and manifest["scope"] == ("vendor" if is_vendor else "person")
-           and kind in (_OBSERVED, _SYNTHETIC, _VENDOR)
+           and kind in (_OBSERVED, _SYNTHETIC, *_VENDOR_KINDS)
            and manifest["signature_type"] in ("cosign-detached", "sigstore-bundle")
            and manifest["technical_verdict"] in _VERDICTS and manifest["review_status"] in _REVIEWS,
            "INVALID_MANIFEST", "Unsupported receipt exchange manifest.")
     observation, ticket = manifest["observation"], manifest["ticket"]
     is_observed = kind == _OBSERVED
     timing = {"last_checked_at"}
-    if not is_vendor:
-        timing.add("first_checked_at" if is_observed else "drill_duration_ms")
+    if is_observed or kind == _PROVIDER:
+        timing.add("first_checked_at")
+    elif kind == _SYNTHETIC:
+        timing.add("drill_duration_ms")
     evidence_name = _COMPANIONS[kind]
     _check(isinstance(observation, dict) and set(observation) == timing
            and ((isinstance(ticket, dict) and set(ticket) == {"id", "frame_sha256"})
@@ -293,6 +304,17 @@ def _assert_pins(receipt, manifest, *, expect_ticket, expect_frame, expected_pro
 def verify(directory, *, key=None, identity=None, issuer=None, trusted_root=None, expect_ticket=None, expect_frame=None,
            expected_provenance=None, expected_app_commit=None, expected_deployment=None):
     """Authenticate and independently replay one exchange with caller-owned trust."""
+    manifest, _, _ = verify_source(
+        directory, key=key, identity=identity, issuer=issuer, trusted_root=trusted_root,
+        expect_ticket=expect_ticket, expect_frame=expect_frame, expected_provenance=expected_provenance,
+        expected_app_commit=expected_app_commit, expected_deployment=expected_deployment,
+    )
+    return manifest
+
+
+def verify_source(directory, *, key=None, identity=None, issuer=None, trusted_root=None, expect_ticket=None,
+                  expect_frame=None, expected_provenance=None, expected_app_commit=None, expected_deployment=None):
+    """Return the manifest, receipt and observations from the same verified snapshot."""
     folder = Path(directory)
     _check(folder.is_dir() and not folder.is_symlink(), "UNEXPECTED_FILES", "Supply an exchange bundle directory.")
     raw = _bundle_bytes(folder / MANIFEST, MAX_JSON_BYTES)
@@ -309,13 +331,14 @@ def verify(directory, *, key=None, identity=None, issuer=None, trusted_root=None
     source = _bundle_bytes(folder / RECEIPT), evidence_name, _bundle_bytes(folder / evidence_name)
     _check(manifest["files"] == _file_digests(source), "EVIDENCE_DIGEST_MISMATCH", "Exchange file digests differ from the signed manifest.")
     receipt, data = _replay(source, declared_kind=manifest["evidence_kind"])
-    result = _project(source, manifest["system"], signature_type, receipt, data)
+    result = _project(source, manifest["system"], signature_type, receipt, data,
+                      declared_kind=manifest["evidence_kind"])
     _verdict_matches(manifest, result)
     _check(_equal(manifest, result), "CLAIMS_MISMATCH", "Exchange claims differ from the original evidence.")
     _assert_pins(receipt, result, expect_ticket=expect_ticket, expect_frame=expect_frame,
                  expected_provenance=expected_provenance, expected_app_commit=expected_app_commit,
                  expected_deployment=expected_deployment)
-    return result
+    return result, receipt, data
 
 
 def summary(manifest):
@@ -338,6 +361,9 @@ def summary(manifest):
         versions = ", ".join(f"{name} {version}" for name, version in sorted(vendor["versions"].items()))
         if versions:
             lines.append(f"Recorded versions {versions}")
+        if manifest["evidence_kind"] == _PROVIDER:
+            lines.extend((f"Baseline {observation['first_checked_at']}",
+                          f"Observed API scope SHA-256 {vendor['scope_sha256']}"))
         lines.extend(f"{row['status']} · {row['surface']}" for row in vendor["checks"])
     else:
         lines.append("Declared stores " + ", ".join(manifest["surfaces"]["stores"]))
