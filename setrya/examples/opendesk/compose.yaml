@@ -1,6 +1,6 @@
 services:
   database:
-    image: cgr.dev/chainguard/postgres:latest@sha256:ea54e4e8b955b4ba9fd0a3bd0bf6a175e06d67135373cc3a21bbf41816c55c16
+    image: cgr.dev/chainguard/postgres:latest@sha256:6b59ba754cab502a5804d19ef4ce62726f9884866ebc498608ed54ed9f8b73d7
     user: "postgres"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
